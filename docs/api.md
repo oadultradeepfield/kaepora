@@ -1,6 +1,6 @@
 # API reference
 
-Every public symbol is exported from `kaepora`. You can also import directly from subpackages: `kaepora.bot`, `kaepora.models`, `kaepora.routing`, `kaepora.state`, `kaepora.transport`, and `kaepora.fp`.
+Every public symbol is exported from `kaepora`. You can also import directly from subpackages: `kaepora.bot`, `kaepora.models`, `kaepora.routing`, `kaepora.state`, and `kaepora.transport`.
 
 ## Bot
 
@@ -38,12 +38,10 @@ All registration methods return `self` for chaining:
 - `env`: Runtime environment object passed to `handle_worker_request` or `handle_update`.
 - `acked`: `True` after `ctx.ack()` succeeds.
 - `state`: Primary `ScopedState`. Raises `StateError` if no `state` store was passed.
-- `state_opt`: `Option[ScopedState]` for non-throwing access to the primary store.
 
 ### Methods
 
 - `store(name) -> ScopedState`: Return a named store from `stores`. Raises `StateError` if absent.
-- `store_opt(name) -> Option[ScopedState]`: Non-throwing lookup for a named store.
 - `session(key="__session__", *, store=None, scope=None, max_history=10, ttl=None) -> Session`: Build a single-key `Session` on the primary or named store.
 - `await reply(text, *, buttons=None, parse_mode=..., reply_to_message_id=None, disable_notification=False, extra=None)`: Call `sendMessage` on `ctx.chat_id`. Pass `parse_mode=None` to disable the bot default.
 - `await edit(text, *, message_id=None, buttons=None, parse_mode=..., extra=None)`: Call `editMessageText` on `message_id` or `ctx.message_id`.
@@ -59,7 +57,7 @@ All models are frozen, slotted dataclasses with `from_dict` constructors:
 - `User`: `id`, `first_name`, `last_name`, `username`, `is_bot`, `language_code`, `full_name`.
 - `Chat`: `id`, `type`, `title`, `username`.
 - `Message`: `message_id`, `chat`, `user`, `text`, `caption`, `reply_to`, `has_photo`, `has_document`, `has_voice`, `content`, `raw`.
-- `Command`: `name`, `args`, `raw_args`, `message`, `mention`, `arg(index, default=None)`, `arg_opt(index) -> Option[str]`.
+- `Command`: `name`, `args`, `raw_args`, `message`, `mention`, `arg(index, default=None)`.
 - `Callback`: `id`, `data`, `user`, `params`, `message`, `raw`.
 - `Update`: `update_id`, `message`, `callback`, `chat`, `chat_id`, `user`, `user_id`, `message_id`, `raw`.
 
@@ -83,21 +81,15 @@ All models are frozen, slotted dataclasses with `from_dict` constructors:
 - `StateKey[T](name, default=..., scope=None, ttl=None, encode=None, decode=None)`: Typed key descriptor. Enforces static type checks on `ScopedState.get` and `ScopedState.set`.
 - `KVStateStore(kv, *, prefix="kaepora", scope=StateScope.CHAT)`: Cloudflare Workers KV adapter. Forwards positive TTL values as `expirationTtl`.
 - `MemoryStateStore(*, prefix="kaepora", scope=StateScope.CHAT, clock=time.monotonic)`: In-memory store with lazy TTL expiry.
-- `ScopedState`: `await get(key, default=..., scope=None)`, `await get_opt(key, scope=None)`, `await set(key, value, *, ttl=None, scope=None)`, `await delete(key, *, scope=None)`.
+- `ScopedState`: `await get(key, default=..., scope=None)`, `await set(key, value, *, ttl=None, scope=None)`, `await delete(key, *, scope=None)`.
 - `Session`: Stores `SessionState(step, history, data)` under one key. Methods: `await get()`, `await goto(step, *, data=None, merge=True)`, `await back(*, data=None, merge=True)`, `await clear()`.
-
-## Option and Result
-
-- `Option[T] = Some[T] | Nothing`, `NOTHING`, `option(value)`: Chain with `map`, `map_async`, `and_then`, `and_then_async`, `filter`, `or_else`, `unwrap`, `expect`, `unwrap_or`, `unwrap_or_else`, `to_nullable`, `ok_or`, and `ok_or_else`.
-- `Result[T, E] = Ok[T] | Err[E]`: Chain with `map`, `map_async`, `map_err`, `and_then`, `and_then_async`, `or_else`, `unwrap`, `expect`, `unwrap_or`, `unwrap_or_else`, `unwrap_err`, `ok`, and `err`.
-- `unwrap_or_raise(result)`: Return `Ok.value` or raise `Err.error` when `E` is a `BaseException`.
 
 ## Transport and testing
 
 - `Transport`: Protocol with `async def post_json(url, payload) -> TransportResponse`.
 - `WorkersFetchTransport`: Uses `pyodide.http.pyfetch` and falls back to `js.fetch`.
 - `MemoryTransport(responder=None)`: In-memory fake recording `RecordedCall` entries in `.calls`.
-- `TelegramAPI(token, transport, *, base_url="https://api.telegram.org")`: Exposes `await call(method, payload=None)` and `await call_result(method, payload=None) -> Result[Any, TelegramAPIError]`.
+- `TelegramAPI(token, transport, *, base_url="https://api.telegram.org")`: Exposes `await call(method, payload=None)`.
 - `TestBot(bot, *, token="test-token", transport=None, state=None, stores=None, env=None, allowed_chats=None, allowed_users=None, reraise=True)`: Local test runner with `send_command`, `send_message`, `click`, `send_update`, `calls`, `replies`, `edits`, `acks`, and `clear_calls`.
 
 ## Errors
@@ -108,4 +100,3 @@ All library exceptions inherit from `KaeporaError`:
 - `CallbackDataError`: Empty or over-64-byte UTF-8 `callback_data`.
 - `StateError`: Missing state store, missing named store, missing `chat_id` or `user_id` for a scope, or corrupt JSON in storage.
 - `TelegramAPIError`: Non-2xx HTTP response, invalid JSON, or `ok: false` from Telegram. Exposes `method`, `status_code`, `error_code`, and `description`.
-- `UnwrapError`: Raised by `Nothing.unwrap`, `Nothing.expect`, `Err.unwrap`, `Err.expect`, and `Ok.unwrap_err`.

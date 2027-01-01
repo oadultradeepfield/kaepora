@@ -41,7 +41,7 @@ TIMEZONE_KEY = StateKey[str]("timezone", default="UTC", scope=StateScope.USER)
 
 
 async def on_tz(ctx: Context, cmd: Command) -> None:
-    tz = cmd.arg_opt(0).unwrap_or("UTC")
+    tz = cmd.arg(0, "UTC") or "UTC"
     await ctx.store("prefs").set(TIMEZONE_KEY, tz)
     await ctx.reply(f"Timezone set to {tz}.")
 
@@ -49,7 +49,7 @@ async def on_tz(ctx: Context, cmd: Command) -> None:
 async def on_draft(ctx: Context, cmd: Command) -> None:
     title = cmd.raw_args or "Untitled"
     await ctx.state.set(DRAFT_KEY, Draft(title=title, priority=1))
-    tz = (await ctx.store("prefs").get_opt(TIMEZONE_KEY)).unwrap_or("UTC")
+    tz = await ctx.store("prefs").get(TIMEZONE_KEY) or "UTC"
     await ctx.reply(f"Saved draft ({tz}).")
 
 
@@ -128,40 +128,6 @@ bot = (
     .callback("session:save", on_save)
     .message(on_title, when=all_of(at_step("title"), has_text))
 )
-```
-
-## Chain Option and Result values
-
-Use `arg_opt`, `get_opt`, `state_opt`, `store_opt`, and `call_result` to avoid nested `if ... is not None` checks and `try` blocks:
-
-```python
-from kaepora import Command, Context, Err, Ok, StateKey
-
-LIMIT_KEY = StateKey[int]("limit", default=10)
-
-
-async def on_limit(ctx: Context, cmd: Command) -> None:
-    parsed = (
-        cmd.arg_opt(0)
-        .filter(str.isdigit)
-        .map(int)
-        .filter(lambda n: 1 <= n <= 100)
-        .ok_or("Pass a number between 1 and 100.")
-    )
-
-    match parsed:
-        case Err(message):
-            await ctx.reply(message)
-            return
-        case Ok(value):
-            await ctx.state.set(LIMIT_KEY, value)
-
-    api_res = await ctx.api.call_result(
-        "sendMessage",
-        {"chat_id": ctx.chat_id, "text": f"Limit updated to {value}."},
-    )
-    if api_res.is_err():
-        print(api_res.unwrap_err())
 ```
 
 ## Run slow handlers in the background
