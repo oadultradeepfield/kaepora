@@ -7,7 +7,6 @@ __all__ = [
     "TelegramAPIError",
     "TelegramSDKError",
     "UnwrapError",
-    "WebhookAuthError",
 ]
 
 
@@ -20,10 +19,6 @@ class ConfigurationError(TelegramSDKError):
 
 
 class CallbackDataError(TelegramSDKError):
-    pass
-
-
-class WebhookAuthError(TelegramSDKError):
     pass
 
 

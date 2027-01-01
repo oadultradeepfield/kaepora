@@ -212,7 +212,9 @@ class ScopedState:
         if scope is StateScope.CHAT_USER:
             pair = (
                 option(self._chat_id)
-                .and_then(lambda cid: option(self._user_id).map(lambda uid: (cid, uid)))
+                .and_then(
+                    lambda chat_id: option(self._user_id).map(lambda user_id: (chat_id, user_id))
+                )
                 .ok_or_else(
                     lambda: StateError("CHAT_USER state scope requires both chat_id and user_id.")
                 )

@@ -67,9 +67,9 @@ class Default(WorkerEntrypoint):
         )
 ```
 
-## Build a multi-step flow with Back and Cancel
+## Build a multi-step session with Back and Cancel
 
-`Flow` stores the current node, bounded history stack, and accumulated data under one KV key. Commands run before message routes, so `/cancel` always escapes an active flow:
+`Session` stores the active step, bounded history stack, and accumulated data under one KV key. Commands run before message routes, so `/cancel` always escapes an active session:
 
 ```python
 from telegram_sdk import (
@@ -79,54 +79,54 @@ from telegram_sdk import (
     Context,
     Message,
     and_,
+    at_step,
     escape_html,
     has_text,
-    in_flow,
 )
 
 
 async def on_new(ctx: Context, cmd: Command) -> None:
     del cmd
-    await ctx.flow(ttl=300).goto("title")
+    await ctx.session(ttl=300).goto("title")
     await ctx.reply("Enter a title, or send /cancel:")
 
 
-async def on_title(ctx: Context, msg: Message) -> None:
-    snap = await ctx.flow(ttl=300).goto("confirm", data={"title": msg.text})
-    title = escape_html(str(snap.data["title"]))
+async def on_title(ctx: Context, message: Message) -> None:
+    session_state = await ctx.session(ttl=300).goto("confirm", data={"title": message.text})
+    title = escape_html(str(session_state.data["title"]))
     await ctx.reply(
         f"Create <b>{title}</b>?",
-        buttons=[[("Save", "flow:save"), ("Back", "flow:back")]],
+        buttons=[[("Save", "session:save"), ("Back", "session:back")]],
     )
 
 
-async def on_back(ctx: Context, cb: Callback) -> None:
-    del cb
-    snap = await ctx.flow(ttl=300).back()
-    await ctx.edit(f"Back to {snap.current}. Enter a new title:")
+async def on_back(ctx: Context, callback: Callback) -> None:
+    del callback
+    session_state = await ctx.session(ttl=300).back()
+    await ctx.edit(f"Back to {session_state.step}. Enter a new title:")
 
 
-async def on_save(ctx: Context, cb: Callback) -> None:
-    del cb
-    snap = await ctx.flow().load()
-    await ctx.flow().reset()
+async def on_save(ctx: Context, callback: Callback) -> None:
+    del callback
+    session_state = await ctx.session().get()
+    await ctx.session().clear()
     await ctx.ack("Saved!")
-    await ctx.edit(f"Created {escape_html(str(snap.data.get('title', '')))}.")
+    await ctx.edit(f"Created {escape_html(str(session_state.data.get('title', '')))}.")
 
 
 async def on_cancel(ctx: Context, cmd: Command) -> None:
     del cmd
-    await ctx.flow().reset()
+    await ctx.session().clear()
     await ctx.reply("Cancelled.")
 
 
 bot = (
     Bot()
     .command("/new", on_new, description="Start a new entry")
-    .command("/cancel", on_cancel, description="Cancel active flow")
-    .callback("flow:back", on_back)
-    .callback("flow:save", on_save)
-    .message(on_title, when=and_(in_flow("title"), has_text))
+    .command("/cancel", on_cancel, description="Cancel active session")
+    .callback("session:back", on_back)
+    .callback("session:save", on_save)
+    .message(on_title, when=and_(at_step("title"), has_text))
 )
 ```
 
@@ -194,8 +194,8 @@ import unittest
 from telegram_sdk import MemoryStateStore, StateScope, TestBot
 
 
-class TodoFlowTests(unittest.IsolatedAsyncioTestCase):
-    async def test_wizard_flow(self) -> None:
+class TodoSessionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_session_steps(self) -> None:
         runner = TestBot(
             bot,
             stores={"prefs": MemoryStateStore(scope=StateScope.USER)},
@@ -203,7 +203,7 @@ class TodoFlowTests(unittest.IsolatedAsyncioTestCase):
 
         await runner.send_command("/new")
         await runner.send_message("Ship release")
-        await runner.click("flow:save")
+        await runner.click("session:save")
 
         self.assertEqual(runner.acks[-1]["text"], "Saved!")
         self.assertIn("Ship release", runner.edits[-1]["text"])

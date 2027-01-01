@@ -7,9 +7,9 @@ from typing import Any
 
 from .base import TransportResponse
 
-__all__ = ["MemoryTransport", "RecordedCall", "ResponseStub"]
+__all__ = ["MemoryTransport", "RecordedCall", "ResponseHandler"]
 
-type ResponseStub = Callable[[str, Mapping[str, Any]], Mapping[str, Any]]
+type ResponseHandler = Callable[[str, Mapping[str, Any]], Mapping[str, Any]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,7 +20,7 @@ class RecordedCall:
 
 
 class MemoryTransport:
-    def __init__(self, responder: ResponseStub | None = None) -> None:
+    def __init__(self, responder: ResponseHandler | None = None) -> None:
         self._responder = responder
         self._next_message_id = 1
         self.calls: list[RecordedCall] = []

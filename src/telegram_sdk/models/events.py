@@ -111,8 +111,10 @@ class Update:
     def chat(self) -> Chat | None:
         return (
             option(self.message)
-            .or_else(lambda: option(self.callback).and_then(lambda cb: option(cb.message)))
-            .map(lambda msg: msg.chat)
+            .or_else(
+                lambda: option(self.callback).and_then(lambda callback: option(callback.message))
+            )
+            .map(lambda message: message.chat)
             .to_nullable()
         )
 
@@ -124,8 +126,8 @@ class Update:
     def user(self) -> User | None:
         return (
             option(self.callback)
-            .map(lambda cb: cb.user)
-            .or_else(lambda: option(self.message).and_then(lambda m: option(m.user)))
+            .map(lambda callback: callback.user)
+            .or_else(lambda: option(self.message).and_then(lambda message: option(message.user)))
             .to_nullable()
         )
 
@@ -137,8 +139,10 @@ class Update:
     def message_id(self) -> int | None:
         return (
             option(self.message)
-            .or_else(lambda: option(self.callback).and_then(lambda cb: option(cb.message)))
-            .map(lambda msg: msg.message_id)
+            .or_else(
+                lambda: option(self.callback).and_then(lambda callback: option(callback.message))
+            )
+            .map(lambda message: message.message_id)
             .to_nullable()
         )
 

@@ -17,8 +17,8 @@ from telegram_sdk import (
     StateScope,
     TestBot,
     and_,
+    at_step,
     has_photo,
-    in_flow,
     not_,
 )
 
@@ -49,7 +49,7 @@ class _FakeCloudflareKV:
         self.data.pop(key, None)
 
 
-class StateAndFlowTests(unittest.IsolatedAsyncioTestCase):
+class StateAndSessionTests(unittest.IsolatedAsyncioTestCase):
     async def test_typed_state_keys_scopes_ttl_and_named_stores(self) -> None:
         now = 100.0
         primary_store = MemoryStateStore(clock=lambda: now)
@@ -104,32 +104,34 @@ class StateAndFlowTests(unittest.IsolatedAsyncioTestCase):
             "draft=None theme=light count=1",
         )
 
-    async def test_flow_navigation_and_command_escape(self) -> None:
+    async def test_session_navigation_and_command_escape(self) -> None:
         async def on_new(ctx: Context, cmd: Command) -> None:
             del cmd
-            await ctx.flow().goto("title")
+            await ctx.session().goto("title")
             await ctx.reply("Enter title:")
 
-        async def on_title(ctx: Context, msg: Message) -> None:
-            snap = await ctx.flow().goto("confirm", data={"title": msg.text})
-            await ctx.reply(f"Confirm {snap.data['title']} (prev={snap.previous})")
+        async def on_title(ctx: Context, message: Message) -> None:
+            session_state = await ctx.session().goto("confirm", data={"title": message.text})
+            await ctx.reply(
+                f"Confirm {session_state.data['title']} (prev={session_state.previous})"
+            )
 
-        async def on_back(ctx: Context, cb: Callback) -> None:
-            del cb
-            snap = await ctx.flow().back()
-            await ctx.edit(f"Back to {snap.current} (prev={snap.previous})")
+        async def on_back(ctx: Context, callback: Callback) -> None:
+            del callback
+            session_state = await ctx.session().back()
+            await ctx.edit(f"Back to {session_state.step} (prev={session_state.previous})")
 
         async def on_cancel(ctx: Context, cmd: Command) -> None:
             del cmd
-            await ctx.flow().reset()
+            await ctx.session().clear()
             await ctx.reply("Cancelled")
 
         bot = (
             Bot()
             .command("/new", on_new)
             .command("/cancel", on_cancel)
-            .callback("flow:back", on_back)
-            .message(on_title, when=and_(in_flow("title"), not_(has_photo)))
+            .callback("session:back", on_back)
+            .message(on_title, when=and_(at_step("title"), not_(has_photo)))
         )
 
         runner = TestBot(bot)
@@ -138,7 +140,7 @@ class StateAndFlowTests(unittest.IsolatedAsyncioTestCase):
         await runner.send_message("Buy milk")
         self.assertEqual(runner.replies[-1]["text"], "Confirm Buy milk (prev=title)")
 
-        await runner.click("flow:back")
+        await runner.click("session:back")
         self.assertEqual(runner.edits[-1]["text"], "Back to title (prev=None)")
 
         await runner.send_command("/cancel")

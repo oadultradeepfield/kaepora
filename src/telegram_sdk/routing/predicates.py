@@ -10,12 +10,12 @@ from ..state import StateScope
 __all__ = [
     "Predicate",
     "and_",
+    "at_step",
     "eval_predicate",
     "has_document",
     "has_photo",
     "has_text",
     "has_voice",
-    "in_flow",
     "is_group",
     "is_private",
     "not_",
@@ -55,19 +55,19 @@ def is_group(ctx: Context, event: Message | Callback) -> bool:
     return ctx.chat is not None and ctx.chat.type in {"group", "supergroup"}
 
 
-def in_flow(
-    node: str,
+def at_step(
+    step: str,
     *,
-    key: str = "__flow__",
+    key: str = "__session__",
     store: str | None = None,
     scope: StateScope | None = None,
 ) -> Predicate[Message | Callback]:
-    """Match updates whose Flow.current equals node. Performs one store read per check."""
+    """Match updates whose SessionState.step equals step. Performs one store read per check."""
 
     async def _matches(ctx: Context, event: Message | Callback) -> bool:
         del event
-        snapshot = await ctx.flow(key=key, store=store, scope=scope).load()
-        return snapshot.current == node
+        session_state = await ctx.session(key=key, store=store, scope=scope).get()
+        return session_state.step == step
 
     return _matches
 
@@ -76,8 +76,8 @@ def and_[E](*predicates: Predicate[E]) -> Predicate[E]:
     """Combine sync and async predicates with short-circuit logical AND."""
 
     async def _combined(ctx: Context, event: E) -> bool:
-        for pred in predicates:
-            if not await eval_predicate(pred, ctx, event):
+        for predicate in predicates:
+            if not await eval_predicate(predicate, ctx, event):
                 return False
 
         return True
@@ -89,8 +89,8 @@ def or_[E](*predicates: Predicate[E]) -> Predicate[E]:
     """Combine sync and async predicates with short-circuit logical OR."""
 
     async def _combined(ctx: Context, event: E) -> bool:
-        for pred in predicates:
-            if await eval_predicate(pred, ctx, event):
+        for predicate in predicates:
+            if await eval_predicate(predicate, ctx, event):
                 return True
 
         return False

@@ -19,9 +19,9 @@ from telegram_sdk import (
     StateScope,
     WorkersFetchTransport,
     and_,
+    at_step,
     escape_html,
     has_text,
-    in_flow,
     parse_id_list,
 )
 
@@ -213,38 +213,42 @@ class EndToEndWorkerScenarioTests(unittest.IsolatedAsyncioTestCase):
 
         async def on_new(ctx: Context, cmd: Command) -> None:
             del cmd
-            await ctx.flow(ttl=300).goto("title")
+            await ctx.session(ttl=300).goto("title")
             await ctx.reply("Send the todo title:")
 
-        async def on_title(ctx: Context, msg: Message) -> None:
+        async def on_title(ctx: Context, message: Message) -> None:
             default_prio = (await ctx.store("prefs").get_opt(default_prio_key)).unwrap_or("normal")
-            await ctx.flow(ttl=300).goto("confirm", data={"title": msg.text, "prio": default_prio})
+
+            await ctx.session(ttl=300).goto(
+                "confirm",
+                data={"title": message.text, "prio": default_prio},
+            )
 
             await ctx.reply(
-                f"Save <b>{escape_html(str(msg.text))}</b> ({default_prio})?",
+                f"Save <b>{escape_html(str(message.text))}</b> ({default_prio})?",
                 buttons=[[("Confirm", "todo:save"), ("Back", "todo:back")]],
             )
 
-        async def on_back(ctx: Context, cb: Callback) -> None:
-            del cb
-            snap = await ctx.flow(ttl=300).back()
-            await ctx.edit(f"Returned to {snap.current}. Send a new title:")
+        async def on_back(ctx: Context, callback: Callback) -> None:
+            del callback
+            session_state = await ctx.session(ttl=300).back()
+            await ctx.edit(f"Returned to {session_state.step}. Send a new title:")
 
-        async def on_save(ctx: Context, cb: Callback) -> None:
-            del cb
-            snap = await ctx.flow(ttl=300).load()
+        async def on_save(ctx: Context, callback: Callback) -> None:
+            del callback
+            session_state = await ctx.session(ttl=300).get()
             items = (await ctx.state.get_opt(todos_key)).unwrap_or([])
             next_id = len(items) + 1
 
             new_item: _TodoItem = {
                 "id": next_id,
-                "title": str(snap.data.get("title", "")),
-                "priority": str(snap.data.get("prio", "normal")),
+                "title": str(session_state.data.get("title", "")),
+                "priority": str(session_state.data.get("prio", "normal")),
             }
 
             updated = [*items, new_item]
             await ctx.state.set(todos_key, updated)
-            await ctx.flow().reset()
+            await ctx.session().clear()
             await ctx.ack("Saved!")
             await ctx.edit(f"Saved #{next_id}: {escape_html(new_item['title'])}")
 
@@ -274,7 +278,7 @@ class EndToEndWorkerScenarioTests(unittest.IsolatedAsyncioTestCase):
             .callback("todo:back", on_back)
             .callback("todo:save", on_save)
             .callback("todo:done:{id}", on_done)
-            .message(on_title, when=and_(in_flow("title"), has_text))
+            .message(on_title, when=and_(at_step("title"), has_text))
         )
 
         env = _SimWorkerEnv(
@@ -398,7 +402,7 @@ class EndToEndWorkerScenarioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent_api_calls[8][1]["text"], "#1 [high] Ship v1")
         self.assertEqual(sent_api_calls[9][1]["text"], "Completed #1. Remaining: 0")
         self.assertIn("tg:user:7:default_prio", env.PREFS_KV.entries)
-        self.assertNotIn("tg:chat:42:__flow__", env.BOT_KV.entries)
+        self.assertNotIn("tg:chat:42:__session__", env.BOT_KV.entries)
 
 
 if __name__ == "__main__":

@@ -68,14 +68,14 @@ async def handle_webhook_http(
     if background and wait_until is None:
         raise ConfigurationError("background=True requires passing wait_until=ctx.waitUntil.")
 
-    coro = dispatch(payload)
+    update_task = dispatch(payload)
 
     if background:
         assert wait_until is not None
-        wait_until(coro)
+        wait_until(update_task)
         return make_response(200, "OK")
 
-    await coro
+    await update_task
     return make_response(200, "OK")
 
 

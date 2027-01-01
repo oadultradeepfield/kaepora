@@ -9,7 +9,7 @@ Define routes once at module import time and bind your bot token, webhook secret
 Read the guides in `docs/` for full coverage:
 
 - [API reference](docs/api.md) lists every exported class, method, and exception.
-- [Examples](docs/examples.md) shows complete Cloudflare Workers recipes for KV state, multi-step flows, background tasks, and testing.
+- [Examples](docs/examples.md) shows complete Cloudflare Workers recipes for KV state, multi-step sessions, background tasks, and testing.
 
 ## Installation
 

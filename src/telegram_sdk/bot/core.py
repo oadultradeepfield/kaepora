@@ -127,8 +127,9 @@ class Bot:
     ) -> Self:
         """Register an inline button callback handler in first-match order.
 
-        Pattern parameters populate cb.params. When auto_ack is enabled, the router calls
-        ctx.ack() after the handler finishes unless the handler already acknowledged it.
+        Pattern parameters populate callback.params. When auto_ack is enabled, the router
+        calls ctx.ack() after the handler finishes unless the handler already acknowledged
+        it.
         """
         compiled = CallbackPattern.compile(pattern)
 
@@ -319,11 +320,11 @@ class Bot:
                 await route.handler(ctx, command)
                 return True
 
-        for msg_route in self._message_routes:
-            if not await eval_predicate(msg_route.when, ctx, message):
+        for message_route in self._message_routes:
+            if not await eval_predicate(message_route.when, ctx, message):
                 continue
 
-            await msg_route.handler(ctx, message)
+            await message_route.handler(ctx, message)
             return True
 
         return False

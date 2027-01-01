@@ -44,7 +44,7 @@ All registration methods return `self` for chaining:
 
 - `store(name) -> ScopedState`: Return a named store from `stores`. Raises `StateError` if absent.
 - `store_opt(name) -> Option[ScopedState]`: Non-throwing lookup for a named store.
-- `flow(key="__flow__", *, store=None, scope=None, max_history=10, ttl=None) -> Flow`: Build a single-key `Flow` helper on the primary or named store.
+- `session(key="__session__", *, store=None, scope=None, max_history=10, ttl=None) -> Session`: Build a single-key `Session` on the primary or named store.
 - `await reply(text, *, buttons=None, parse_mode=..., reply_to_message_id=None, disable_notification=False, extra=None)`: Call `sendMessage` on `ctx.chat_id`. Pass `parse_mode=None` to disable the bot default.
 - `await edit(text, *, message_id=None, buttons=None, parse_mode=..., extra=None)`: Call `editMessageText` on `message_id` or `ctx.message_id`.
 - `await delete(*, message_id=None) -> bool`: Call `deleteMessage` on `message_id` or `ctx.message_id`.
@@ -74,17 +74,17 @@ All models are frozen, slotted dataclasses with `from_dict` constructors:
 ## Routing and predicates
 
 - `CallbackPattern.compile(pattern)`: Match literal text, `{param}` for one colon-delimited segment, or `{*param}` for the remainder of `callback_data`. Raises `ConfigurationError` on invalid syntax or duplicate parameter names.
-- Built-in predicates for `when=`: `has_text`, `has_photo`, `has_document`, `has_voice`, `is_private`, `is_group`, `in_flow(node, *, key="__flow__", store=None, scope=None)`.
+- Built-in predicates for `when=`: `has_text`, `has_photo`, `has_document`, `has_voice`, `is_private`, `is_group`, `at_step(step, *, key="__session__", store=None, scope=None)`.
 - Predicate combinators: `and_(*predicates)`, `or_(*predicates)`, `not_(predicate)`. All combinators accept both sync and async predicates and short-circuit.
 
-## State and flow
+## State and sessions
 
 - `StateScope`: `CHAT`, `USER`, `CHAT_USER`, `GLOBAL`.
 - `StateKey[T](name, default=..., scope=None, ttl=None, encode=None, decode=None)`: Typed key descriptor. Enforces static type checks on `ScopedState.get` and `ScopedState.set`.
 - `KVStateStore(kv, *, prefix="tg", scope=StateScope.CHAT)`: Cloudflare Workers KV adapter. Forwards positive TTL values as `expirationTtl`.
 - `MemoryStateStore(*, prefix="tg", scope=StateScope.CHAT, clock=time.monotonic)`: In-memory store with lazy TTL expiry.
 - `ScopedState`: `await get(key, default=..., scope=None)`, `await get_opt(key, scope=None)`, `await set(key, value, *, ttl=None, scope=None)`, `await delete(key, *, scope=None)`.
-- `Flow`: Stores `FlowSnapshot(current, history, data)` under one key. Methods: `await load()`, `await goto(node, *, data=None, merge=True)`, `await back(*, data=None, merge=True)`, `await reset()`.
+- `Session`: Stores `SessionState(step, history, data)` under one key. Methods: `await get()`, `await goto(step, *, data=None, merge=True)`, `await back(*, data=None, merge=True)`, `await clear()`.
 
 ## Option and Result
 
@@ -106,7 +106,6 @@ All library exceptions inherit from `TelegramSDKError`:
 
 - `ConfigurationError`: Invalid token, command name, callback pattern, ID list, or `background=True` without `wait_until`.
 - `CallbackDataError`: Empty or over-64-byte UTF-8 `callback_data`.
-- `WebhookAuthError`: Reserved for custom webhook auth checks.
 - `StateError`: Missing state store, missing named store, missing `chat_id` or `user_id` for a scope, or corrupt JSON in storage.
 - `TelegramAPIError`: Non-2xx HTTP response, invalid JSON, or `ok: false` from Telegram. Exposes `method`, `status_code`, `error_code`, and `description`.
 - `UnwrapError`: Raised by `Nothing.unwrap`, `Nothing.expect`, `Err.unwrap`, `Err.expect`, and `Ok.unwrap_err`.

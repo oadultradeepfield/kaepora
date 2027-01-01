@@ -7,7 +7,7 @@ from .errors import StateError, TelegramSDKError
 from .fp import Option, option, unwrap_or_raise
 from .keyboard import KeyboardInput, normalize_reply_markup
 from .models import Chat, ParseMode, Update, User
-from .state import Flow, ScopedState, StateScope, StateStore
+from .state import ScopedState, Session, StateScope, StateStore
 from .transport import TelegramAPI
 
 __all__ = ["Context"]
@@ -119,18 +119,18 @@ class Context:
             )
         )
 
-    def flow(
+    def session(
         self,
-        key: str = "__flow__",
+        key: str = "__session__",
         *,
         store: str | None = None,
         scope: StateScope | None = None,
         max_history: int = 10,
         ttl: int | None = None,
-    ) -> Flow:
+    ) -> Session:
         target_state = option(store).map(self.store).unwrap_or_else(lambda: self.state)
 
-        return Flow(
+        return Session(
             target_state,
             key=key,
             scope=scope,

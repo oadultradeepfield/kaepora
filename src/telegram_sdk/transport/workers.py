@@ -46,7 +46,7 @@ class WorkersFetchTransport:
             )
 
         try:
-            js_mod = importlib.import_module("js")
+            js_module = importlib.import_module("js")
             pyodide_ffi = importlib.import_module("pyodide.ffi")
         except ImportError as err:
             raise ConfigurationError(
@@ -56,10 +56,10 @@ class WorkersFetchTransport:
 
         init = pyodide_ffi.to_js(
             {"method": "POST", "headers": headers, "body": body_json},
-            dict_converter=js_mod.Object.fromEntries,
+            dict_converter=js_module.Object.fromEntries,
         )
 
-        response = await js_mod.fetch(url, init)
+        response = await js_module.fetch(url, init)
 
         return TransportResponse(
             status=int(response.status),

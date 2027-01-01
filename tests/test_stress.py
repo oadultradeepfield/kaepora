@@ -28,9 +28,9 @@ from telegram_sdk import (
     TransportResponse,
     WorkersFetchTransport,
     and_,
+    at_step,
     has_document,
     has_voice,
-    in_flow,
     is_group,
     or_,
 )
@@ -98,7 +98,7 @@ class ConcurrencyStressTests(unittest.IsolatedAsyncioTestCase):
 
         async def on_step(ctx: Context, cmd: Command) -> None:
             step_name = cmd.arg(0) or "init"
-            await ctx.flow().goto(step_name, data={"owner": ctx.chat_id})
+            await ctx.session().goto(step_name, data={"owner": ctx.chat_id})
             hits = await ctx.state.get(counter_key)
             assert hits is not None
             await ctx.state.set(counter_key, hits + 1)
@@ -108,15 +108,17 @@ class ConcurrencyStressTests(unittest.IsolatedAsyncioTestCase):
             del cmd
             raise ValueError(f"boom:{ctx.chat_id}")
 
-        async def on_click(ctx: Context, cb: Callback) -> None:
-            snap = await ctx.flow().load()
+        async def on_click(ctx: Context, callback: Callback) -> None:
+            session_state = await ctx.session().get()
+            await ctx.edit(
+                f"chat={ctx.chat_id}:item={callback.params['id']}:step={session_state.step}"
+            )
 
-            await ctx.edit(f"chat={ctx.chat_id}:item={cb.params['id']}:node={snap.current}")
-
-        async def on_note(ctx: Context, msg: Message) -> None:
-            snap = await ctx.flow().goto("done", data={"note": msg.text})
-
-            await ctx.reply(f"chat={ctx.chat_id}:prev={snap.previous}:note={snap.data['note']}")
+        async def on_note(ctx: Context, message: Message) -> None:
+            session_state = await ctx.session().goto("done", data={"note": message.text})
+            await ctx.reply(
+                f"chat={ctx.chat_id}:prev={session_state.previous}:note={session_state.data['note']}"
+            )
 
         async def on_err(ctx: Context, err: Exception) -> None:
             del err
@@ -133,7 +135,7 @@ class ConcurrencyStressTests(unittest.IsolatedAsyncioTestCase):
             .command("/step", on_step)
             .command("/fail", on_fail)
             .callback("item:{id}", on_click)
-            .message(on_note, when=in_flow("collect"))
+            .message(on_note, when=at_step("collect"))
             .on_error(on_err)
             .on_unauthorized(on_unauth)
         )
@@ -195,18 +197,18 @@ class ConcurrencyStressTests(unittest.IsolatedAsyncioTestCase):
                 cid = int(call.payload["chat_id"])
                 edits_by_chat.setdefault(cid, []).append(str(call.payload["text"]))
 
-        for cid in allowed:
+        for chat_id in allowed:
             self.assertEqual(
-                replies_by_chat[cid],
+                replies_by_chat[chat_id],
                 [
-                    f"chat={cid}:step=collect:hits=1",
-                    f"chat={cid}:prev=collect:note=msg-{cid}",
+                    f"chat={chat_id}:step=collect:hits=1",
+                    f"chat={chat_id}:prev=collect:note=msg-{chat_id}",
                 ],
             )
 
             self.assertEqual(
-                edits_by_chat[cid],
-                [f"chat={cid}:item={cid}:node=collect"],
+                edits_by_chat[chat_id],
+                [f"chat={chat_id}:item={chat_id}:step=collect"],
             )
 
 
@@ -288,7 +290,7 @@ class RoutingEdgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls, ["first_false", "first_true"])
 
 
-class StateAndFlowEdgeTests(unittest.IsolatedAsyncioTestCase):
+class StateAndSessionEdgeTests(unittest.IsolatedAsyncioTestCase):
     async def test_falsy_values_custom_codecs_scopes_and_errors(self) -> None:
         raw_kv = _FakeKV()
         kv_store = KVStateStore(raw_kv, prefix="", scope=StateScope.CHAT_USER)
@@ -355,33 +357,33 @@ class StateAndFlowEdgeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await mem.put_raw("k", "v", ttl=0)
 
-    async def test_flow_history_bounds_merge_false_and_corrupt_recovery(self) -> None:
+    async def test_session_history_bounds_merge_false_and_corrupt_recovery(self) -> None:
         store = MemoryStateStore()
 
         async def on_run(ctx: Context, cmd: Command) -> None:
             del cmd
-            flow = ctx.flow(max_history=3)
+            session = ctx.session(max_history=3)
 
             for i in range(6):
-                await flow.goto(f"n{i}", data={"k": i})
+                await session.goto(f"s{i}", data={"k": i})
 
-            snap = await flow.goto("n5", data={"only": True}, merge=False)
-            self.assertEqual(snap.current, "n5")
-            self.assertEqual(snap.history, ("n2", "n3", "n4"))
-            self.assertEqual(snap.data, {"only": True})
+            state = await session.goto("s5", data={"only": True}, merge=False)
+            self.assertEqual(state.step, "s5")
+            self.assertEqual(state.history, ("s2", "s3", "s4"))
+            self.assertEqual(state.data, {"only": True})
 
-            for expected in ("n4", "n3", "n2", None, None):
-                snap = await flow.back()
-                self.assertEqual(snap.current, expected)
+            for expected in ("s4", "s3", "s2", None, None):
+                state = await session.back()
+                self.assertEqual(state.step, expected)
 
-            zero_flow = ctx.flow(key="zero", max_history=0)
-            await zero_flow.goto("a")
-            snap_z = await zero_flow.goto("b")
-            self.assertEqual(snap_z.history, ())
+            zero_session = ctx.session(key="zero", max_history=0)
+            await zero_session.goto("a")
+            zero_state = await zero_session.goto("b")
+            self.assertEqual(zero_state.history, ())
 
-            await ctx.state.set("corrupt_flow", "not-a-mapping")
-            recovered = await ctx.flow(key="corrupt_flow").load()
-            self.assertIsNone(recovered.current)
+            await ctx.state.set("corrupt_session", "not-a-mapping")
+            recovered = await ctx.session(key="corrupt_session").get()
+            self.assertIsNone(recovered.step)
             self.assertEqual(recovered.history, ())
 
         runner = TestBot(Bot().command("/run", on_run), state=store)

@@ -7,12 +7,12 @@ from typing import Any
 from .keys import StateScope
 from .scoped import ScopedState
 
-__all__ = ["Flow", "FlowSnapshot"]
+__all__ = ["Session", "SessionState"]
 
 
 @dataclass(frozen=True, slots=True)
-class FlowSnapshot:
-    current: str | None = None
+class SessionState:
+    step: str | None = None
     history: tuple[str, ...] = ()
     data: dict[str, Any] = field(default_factory=dict)
 
@@ -21,11 +21,11 @@ class FlowSnapshot:
         return self.history[-1] if self.history else None
 
 
-class Flow:
-    """Single-key multi-step flow with a bounded navigation history stack.
+class Session:
+    """Single-key multi-step conversation session with bounded step history.
 
-    Stores current, history, and data as one JSON blob so each transition uses one KV
-    read and one KV write. One key prevents partial updates under Cloudflare KV eventual
+    Stores step, history, and data as one JSON blob so each transition uses one KV read
+    and one KV write. One key prevents partial updates under Cloudflare KV eventual
     consistency.
     """
 
@@ -33,7 +33,7 @@ class Flow:
         self,
         state: ScopedState,
         *,
-        key: str = "__flow__",
+        key: str = "__session__",
         scope: StateScope | None = None,
         max_history: int = 10,
         ttl: int | None = None,
@@ -47,14 +47,14 @@ class Flow:
         self._max_history = max_history
         self._ttl = ttl
 
-    async def load(self) -> FlowSnapshot:
+    async def get(self) -> SessionState:
         raw = await self._state.get(self._key, scope=self._scope)
-        # Treat corrupt or non-mapping values as an empty flow so users do not get stuck.
+        # Treat corrupt or non-mapping values as an empty session so users do not get stuck.
         if not isinstance(raw, Mapping):
-            return FlowSnapshot()
+            return SessionState()
 
-        current_raw = raw.get("current")
-        current = current_raw if isinstance(current_raw, str) else None
+        step_raw = raw.get("step")
+        step = step_raw if isinstance(step_raw, str) else None
 
         history_raw = raw.get("history")
 
@@ -67,30 +67,30 @@ class Flow:
         data_raw = raw.get("data")
         data = dict(data_raw) if isinstance(data_raw, Mapping) else {}
 
-        return FlowSnapshot(current=current, history=history, data=data)
+        return SessionState(step=step, history=history, data=data)
 
     async def goto(
         self,
-        node: str,
+        step: str,
         *,
         data: Mapping[str, Any] | None = None,
         merge: bool = True,
-    ) -> FlowSnapshot:
-        snapshot = await self.load()
-        history = list(snapshot.history)
+    ) -> SessionState:
+        current_state = await self.get()
+        history = list(current_state.history)
 
-        # Skip pushing the current node on self-transitions to keep back() meaningful.
-        if snapshot.current is not None and snapshot.current != node:
-            history.append(snapshot.current)
+        # Skip pushing the current step on self-transitions to keep back() meaningful.
+        if current_state.step is not None and current_state.step != step:
+            history.append(current_state.step)
             if self._max_history == 0:
                 history.clear()
             elif len(history) > self._max_history:
                 history = history[-self._max_history :]
 
-        updated = FlowSnapshot(
-            current=node,
+        updated = SessionState(
+            step=step,
             history=tuple(history),
-            data=_merge_data(snapshot.data, data, merge=merge),
+            data=_merge_data(current_state.data, data, merge=merge),
         )
 
         await self._save(updated)
@@ -101,33 +101,33 @@ class Flow:
         *,
         data: Mapping[str, Any] | None = None,
         merge: bool = True,
-    ) -> FlowSnapshot:
-        """Pop the previous node from history into current, or set current to None."""
-        snapshot = await self.load()
-        if snapshot.history:
-            next_current: str | None = snapshot.history[-1]
-            next_history = snapshot.history[:-1]
+    ) -> SessionState:
+        """Pop the previous step from history into step, or set step to None."""
+        current_state = await self.get()
+        if current_state.history:
+            next_step: str | None = current_state.history[-1]
+            next_history = current_state.history[:-1]
         else:
-            next_current = None
+            next_step = None
             next_history = ()
 
-        updated = FlowSnapshot(
-            current=next_current,
+        updated = SessionState(
+            step=next_step,
             history=next_history,
-            data=_merge_data(snapshot.data, data, merge=merge),
+            data=_merge_data(current_state.data, data, merge=merge),
         )
 
         await self._save(updated)
         return updated
 
-    async def reset(self) -> None:
+    async def clear(self) -> None:
         await self._state.delete(self._key, scope=self._scope)
 
-    async def _save(self, snapshot: FlowSnapshot) -> None:
+    async def _save(self, session_state: SessionState) -> None:
         payload = {
-            "current": snapshot.current,
-            "history": list(snapshot.history),
-            "data": snapshot.data,
+            "step": session_state.step,
+            "history": list(session_state.history),
+            "data": session_state.data,
         }
 
         await self._state.set(
