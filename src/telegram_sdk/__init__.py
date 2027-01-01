@@ -6,7 +6,19 @@ from .errors import (
     StateError,
     TelegramAPIError,
     TelegramSDKError,
+    UnwrapError,
     WebhookAuthError,
+)
+from .fp import (
+    NOTHING,
+    Err,
+    Nothing,
+    Ok,
+    Option,
+    Result,
+    Some,
+    option,
+    unwrap_or_raise,
 )
 from .keyboard import (
     MAX_CALLBACK_DATA_BYTES,
@@ -51,6 +63,7 @@ from .transport import (
 
 __all__ = [
     "MAX_CALLBACK_DATA_BYTES",
+    "NOTHING",
     "Bot",
     "Button",
     "Callback",
@@ -60,6 +73,7 @@ __all__ = [
     "Command",
     "ConfigurationError",
     "Context",
+    "Err",
     "Flow",
     "FlowSnapshot",
     "InlineKeyboard",
@@ -67,9 +81,14 @@ __all__ = [
     "MemoryStateStore",
     "MemoryTransport",
     "Message",
+    "Nothing",
+    "Ok",
+    "Option",
     "ParseMode",
     "RecordedCall",
+    "Result",
     "ScopedState",
+    "Some",
     "StateError",
     "StateKey",
     "StateScope",
@@ -80,6 +99,7 @@ __all__ = [
     "TestBot",
     "Transport",
     "TransportResponse",
+    "UnwrapError",
     "Update",
     "User",
     "WebhookAuthError",
@@ -96,6 +116,8 @@ __all__ = [
     "is_private",
     "normalize_reply_markup",
     "not_",
+    "option",
     "or_",
     "parse_id_list",
+    "unwrap_or_raise",
 ]

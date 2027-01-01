@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .errors import StateError, TelegramSDKError
+from .fp import Option, option, unwrap_or_raise
 from .keyboard import KeyboardInput, normalize_reply_markup
 from .models import Chat, ParseMode, Update, User
 from .state import Flow, ScopedState, StateScope, StateStore
@@ -31,9 +32,15 @@ class Context:
         self._default_parse_mode = default_parse_mode
 
         self._state = (
-            ScopedState(state_store, chat_id=update.chat_id, user_id=update.user_id)
-            if state_store is not None
-            else None
+            option(state_store)
+            .map(
+                lambda store: ScopedState(
+                    store,
+                    chat_id=update.chat_id,
+                    user_id=update.user_id,
+                )
+            )
+            .to_nullable()
         )
 
         self._stores: dict[str, ScopedState] = {
@@ -72,24 +79,31 @@ class Context:
         return self._acked
 
     @property
-    def state(self) -> ScopedState:
-        if self._state is None:
-            raise StateError(
-                "No primary state store configured. Pass state=... when handling "
-                "updates to use ctx.state."
-            )
+    def state_opt(self) -> Option[ScopedState]:
+        return option(self._state)
 
-        return self._state
+    @property
+    def state(self) -> ScopedState:
+        return unwrap_or_raise(
+            self.state_opt.ok_or_else(
+                lambda: StateError(
+                    "No primary state store configured. Pass state=... when handling "
+                    "updates to use ctx.state."
+                )
+            )
+        )
+
+    def store_opt(self, name: str) -> Option[ScopedState]:
+        return option(self._stores.get(name))
 
     def store(self, name: str) -> ScopedState:
-        scoped = self._stores.get(name)
-        if scoped is None:
-            raise StateError(
-                f"Named store {name!r} is not configured. "
-                "Register it via stores={...}."
+        return unwrap_or_raise(
+            self.store_opt(name).ok_or_else(
+                lambda: StateError(
+                    f"Named store {name!r} is not configured. Register it via stores={{...}}."
+                )
             )
-
-        return scoped
+        )
 
     def flow(
         self,
@@ -100,7 +114,7 @@ class Context:
         max_history: int = 10,
         ttl: int | None = None,
     ) -> Flow:
-        target_state = self.state if store is None else self.store(store)
+        target_state = option(store).map(self.store).unwrap_or_else(lambda: self.state)
 
         return Flow(
             target_state,
@@ -147,12 +161,7 @@ class Context:
         extra: Mapping[str, Any] | None = None,
     ) -> Any:
         chat_id = self._require_chat_id("edit")
-        target_message_id = message_id if message_id is not None else self.message_id
-
-        if target_message_id is None:
-            raise TelegramSDKError(
-                "Cannot edit message: no message_id on update and none provided."
-            )
+        target_message_id = self._require_message_id("edit", message_id)
 
         payload: dict[str, Any] = {
             "chat_id": chat_id,
@@ -169,12 +178,7 @@ class Context:
 
     async def delete(self, *, message_id: int | None = None) -> bool:
         chat_id = self._require_chat_id("delete")
-        target_message_id = message_id if message_id is not None else self.message_id
-
-        if target_message_id is None:
-            raise TelegramSDKError(
-                "Cannot delete message: no message_id on update and none provided."
-            )
+        target_message_id = self._require_message_id("delete", message_id)
 
         result = await self.api.call(
             "deleteMessage",
@@ -190,11 +194,13 @@ class Context:
         alert: bool = False,
         cache_time: int | None = None,
     ) -> bool:
-        callback = self.update.callback
-        if callback is None:
-            raise TelegramSDKError(
-                "ctx.ack() can only be called inside a callback query handler."
+        callback = unwrap_or_raise(
+            option(self.update.callback).ok_or_else(
+                lambda: TelegramSDKError(
+                    "ctx.ack() can only be called inside a callback query handler."
+                )
             )
+        )
 
         result = await self.api.call(
             "answerCallbackQuery",
@@ -220,24 +226,33 @@ class Context:
         return bool(result)
 
     def _require_chat_id(self, action_name: str) -> int:
-        if self.chat_id is None:
-            raise TelegramSDKError(
-                f"Cannot call ctx.{action_name}(): update has no associated chat_id."
+        return unwrap_or_raise(
+            option(self.chat_id).ok_or_else(
+                lambda: TelegramSDKError(
+                    f"Cannot call ctx.{action_name}(): update has no associated chat_id."
+                )
             )
+        )
 
-        return self.chat_id
+    def _require_message_id(
+        self,
+        action_name: str,
+        explicit_id: int | None,
+    ) -> int:
+        return unwrap_or_raise(
+            option(explicit_id)
+            .or_else(lambda: option(self.message_id))
+            .ok_or_else(
+                lambda: TelegramSDKError(
+                    f"Cannot {action_name} message: no message_id on update and none provided."
+                )
+            )
+        )
 
     def _resolve_parse_mode(
         self,
         parse_mode: ParseMode | str | None,
     ) -> str | None:
-        selected = (
-            self._default_parse_mode
-            if parse_mode is _DEFAULT_PARSE_MODE
-            else parse_mode
-        )
+        selected = self._default_parse_mode if parse_mode is _DEFAULT_PARSE_MODE else parse_mode
 
-        if selected is None:
-            return None
-
-        return str(selected)
+        return option(selected).map(str).to_nullable()

@@ -5,7 +5,8 @@ from collections.abc import Mapping
 from typing import Any
 
 from ..errors import ConfigurationError, TelegramAPIError
-from .base import Transport
+from ..fp import Err, Ok, Result, unwrap_or_raise
+from .base import Transport, TransportResponse
 
 __all__ = ["DEFAULT_API_BASE_URL", "TelegramAPI"]
 
@@ -36,40 +37,74 @@ class TelegramAPI:
         method: str,
         payload: Mapping[str, Any] | None = None,
     ) -> Any:
+        return unwrap_or_raise(await self.call_result(method, payload))
+
+    async def call_result(
+        self,
+        method: str,
+        payload: Mapping[str, Any] | None = None,
+    ) -> Result[Any, TelegramAPIError]:
         url = f"{self._base_url}/bot{self._token}/{method}"
 
-        body_payload = {
-            key: value for key, value in (payload or {}).items() if value is not None
-        }
+        body_payload = {key: value for key, value in (payload or {}).items() if value is not None}
 
         response = await self._transport.post_json(url, body_payload)
+        return _parse_api_response(method, response)
 
-        try:
-            parsed = json.loads(response.body)
-        except json.JSONDecodeError as err:
-            raise TelegramAPIError(
+
+def _parse_api_response(
+    method: str,
+    response: TransportResponse,
+) -> Result[Any, TelegramAPIError]:
+    return _decode_json_object(method, response).and_then(
+        lambda parsed: _extract_result(method, response.status, parsed)
+    )
+
+
+def _decode_json_object(
+    method: str,
+    response: TransportResponse,
+) -> Result[Mapping[str, Any], TelegramAPIError]:
+    try:
+        parsed = json.loads(response.body)
+    except json.JSONDecodeError:
+        return Err(
+            TelegramAPIError(
                 method,
                 status_code=response.status,
                 description=f"Invalid JSON response: {response.body[:200]}",
-            ) from err
+            )
+        )
 
-        if not isinstance(parsed, Mapping):
-            raise TelegramAPIError(
+    if not isinstance(parsed, Mapping):
+        return Err(
+            TelegramAPIError(
                 method,
                 status_code=response.status,
                 description="Unexpected non-object JSON response from Telegram.",
             )
+        )
 
-        if response.status >= 400 or not parsed.get("ok"):
-            raw_error_code = parsed.get("error_code")
-            error_code = raw_error_code if isinstance(raw_error_code, int) else None
-            description = str(parsed.get("description", "Unknown Telegram API error"))
+    return Ok(parsed)
 
-            raise TelegramAPIError(
+
+def _extract_result(
+    method: str,
+    status_code: int,
+    parsed: Mapping[str, Any],
+) -> Result[Any, TelegramAPIError]:
+    if status_code >= 400 or not parsed.get("ok"):
+        raw_error_code = parsed.get("error_code")
+        error_code = raw_error_code if isinstance(raw_error_code, int) else None
+        description = str(parsed.get("description", "Unknown Telegram API error"))
+
+        return Err(
+            TelegramAPIError(
                 method,
-                status_code=response.status,
+                status_code=status_code,
                 error_code=error_code,
                 description=description,
             )
+        )
 
-        return parsed.get("result")
+    return Ok(parsed.get("result"))

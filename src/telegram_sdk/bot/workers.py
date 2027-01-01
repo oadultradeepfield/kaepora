@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..errors import ConfigurationError
+from ..fp import NOTHING, Err, Ok, Option, Result, option
 
 __all__ = [
     "TELEGRAM_SECRET_HEADER",
@@ -47,29 +48,23 @@ async def handle_webhook_http(
     """
     make_response = response_factory or _default_response
 
-    method = str(getattr(request, "method", "")).upper()
-    if method != "POST":
-        return make_response(405, "Method Not Allowed")
+    auth_result = _check_method(request).and_then(lambda _: _check_secret(request, webhook_secret))
 
-    if webhook_secret is not None:
-        provided = _get_header(request, TELEGRAM_SECRET_HEADER)
-        if provided is None or not hmac.compare_digest(provided, webhook_secret):
-            return make_response(401, "Unauthorized")
+    if isinstance(auth_result, Err):
+        status, message = auth_result.error
+        return make_response(status, message)
 
     raw_body = await request.text()
+    parsed = _decode_update(raw_body)
 
-    try:
-        payload = json.loads(raw_body)
-    except json.JSONDecodeError:
-        return make_response(400, "Invalid JSON")
-
-    if not isinstance(payload, Mapping):
-        return make_response(400, "Invalid Update Payload")
+    match parsed:
+        case Err((status, message)):
+            return make_response(status, message)
+        case Ok(payload):
+            pass
 
     if background and wait_until is None:
-        raise ConfigurationError(
-            "background=True requires passing wait_until=ctx.waitUntil."
-        )
+        raise ConfigurationError("background=True requires passing wait_until=ctx.waitUntil.")
 
     coro = dispatch(payload)
 
@@ -83,43 +78,79 @@ async def handle_webhook_http(
 
 
 def _default_response(status: int, body: str) -> Any:
+    return (
+        _import_attr("workers", "Response")
+        .map(lambda cls: cls(body, status=status))
+        .or_else(
+            lambda: _import_attr("js", "Response").map(lambda cls: cls.new(body, status=status))
+        )
+        .unwrap_or_else(lambda: WebhookResponse(status=status, body=body))
+    )
+
+
+def _check_method(request: Any) -> Result[None, tuple[int, str]]:
+    method = str(getattr(request, "method", "")).upper()
+    if method != "POST":
+        return Err((405, "Method Not Allowed"))
+
+    return Ok(None)
+
+
+def _check_secret(
+    request: Any,
+    webhook_secret: str | None,
+) -> Result[None, tuple[int, str]]:
+    if webhook_secret is None:
+        return Ok(None)
+
+    matched = (
+        _get_header(request, TELEGRAM_SECRET_HEADER)
+        .filter(lambda provided: hmac.compare_digest(provided, webhook_secret))
+        .is_some()
+    )
+
+    if not matched:
+        return Err((401, "Unauthorized"))
+
+    return Ok(None)
+
+
+def _decode_update(raw_body: str) -> Result[Mapping[str, Any], tuple[int, str]]:
     try:
-        workers_mod = importlib.import_module("workers")
-    except ImportError:
-        workers_mod = None
+        payload = json.loads(raw_body)
+    except json.JSONDecodeError:
+        return Err((400, "Invalid JSON"))
 
-    response_cls = getattr(workers_mod, "Response", None)
-    if response_cls is not None:
-        return response_cls(body, status=status)
+    if not isinstance(payload, Mapping):
+        return Err((400, "Invalid Update Payload"))
 
-    try:
-        js_mod = importlib.import_module("js")
-    except ImportError:
-        js_mod = None
-
-    js_response = getattr(js_mod, "Response", None)
-    if js_response is not None:
-        return js_response.new(body, status=status)
-
-    return WebhookResponse(status=status, body=body)
+    return Ok(payload)
 
 
-def _get_header(request: Any, name: str) -> str | None:
+def _get_header(request: Any, name: str) -> Option[str]:
     headers = getattr(request, "headers", None)
     if headers is None:
-        return None
+        return NOTHING
 
     if isinstance(headers, Mapping):
         lower_target = name.lower()
         for key, value in headers.items():
             if str(key).lower() == lower_target:
-                return str(value)
+                return option(str(value))
 
-        return None
+        return NOTHING
 
     getter = getattr(headers, "get", None)
     if callable(getter):
-        value = getter(name)
-        return None if value is None else str(value)
+        return option(getter(name)).map(str)
 
-    return None
+    return NOTHING
+
+
+def _import_attr(module_name: str, attr_name: str) -> Option[Any]:
+    try:
+        module = importlib.import_module(module_name)
+    except ImportError:
+        return NOTHING
+
+    return option(getattr(module, attr_name, None))

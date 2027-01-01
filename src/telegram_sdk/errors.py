@@ -6,6 +6,7 @@ __all__ = [
     "StateError",
     "TelegramAPIError",
     "TelegramSDKError",
+    "UnwrapError",
     "WebhookAuthError",
 ]
 
@@ -30,6 +31,10 @@ class StateError(TelegramSDKError):
     pass
 
 
+class UnwrapError(TelegramSDKError):
+    pass
+
+
 class TelegramAPIError(TelegramSDKError):
     def __init__(
         self,
@@ -46,6 +51,5 @@ class TelegramAPIError(TelegramSDKError):
         code_info = f" ({error_code})" if error_code is not None else ""
 
         super().__init__(
-            f"Telegram API call {method!r} failed with HTTP {status_code}"
-            f"{code_info}: {description}"
+            f"Telegram API call {method!r} failed with HTTP {status_code}{code_info}: {description}"
         )

@@ -4,6 +4,7 @@ import json
 from typing import Any, overload
 
 from ..errors import StateError
+from ..fp import NOTHING, Option, Some, option, unwrap_or_raise
 from .keys import UNSET, StateKey, StateScope, StateStore
 
 __all__ = ["ScopedState"]
@@ -54,20 +55,40 @@ class ScopedState:
         *,
         scope: StateScope | None = None,
     ) -> Any:
-        storage_key = self._resolve_key(key, scope)
-        raw = await self._store.get_raw(storage_key)
-        if raw is None:
-            return _resolve_default(key, default)
+        found = await self._load_opt(key, scope)
+        return found.unwrap_or_else(lambda: _resolve_default(key, default))
 
-        try:
-            decoded = json.loads(raw)
-        except json.JSONDecodeError as err:
-            raise StateError(f"Corrupted JSON stored at key {storage_key!r}.") from err
+    @overload
+    async def get_opt[T](
+        self,
+        key: StateKey[T],
+        *,
+        scope: StateScope | None = None,
+    ) -> Option[T]: ...
 
-        if isinstance(key, StateKey) and key.decode is not None:
-            return key.decode(decoded)
+    @overload
+    async def get_opt(
+        self,
+        key: str,
+        *,
+        scope: StateScope | None = None,
+    ) -> Option[Any]: ...
 
-        return decoded
+    async def get_opt(
+        self,
+        key: StateKey[Any] | str,
+        *,
+        scope: StateScope | None = None,
+    ) -> Option[Any]:
+        found = await self._load_opt(key, scope)
+
+        if found.is_some():
+            return found
+
+        if isinstance(key, StateKey) and key.default is not UNSET:
+            return Some(key.default)
+
+        return NOTHING
 
     @overload
     async def set[T](
@@ -118,6 +139,26 @@ class ScopedState:
         storage_key = self._resolve_key(key, scope)
         await self._store.delete_raw(storage_key)
 
+    async def _load_opt(
+        self,
+        key: StateKey[Any] | str,
+        scope: StateScope | None,
+    ) -> Option[Any]:
+        storage_key = self._resolve_key(key, scope)
+        raw = await self._store.get_raw(storage_key)
+        if raw is None:
+            return NOTHING
+
+        try:
+            decoded = json.loads(raw)
+        except json.JSONDecodeError as err:
+            raise StateError(f"Corrupted JSON stored at key {storage_key!r}.") from err
+
+        if isinstance(key, StateKey) and key.decode is not None:
+            return Some(key.decode(decoded))
+
+        return Some(decoded)
+
     def _resolve_key(
         self,
         key: StateKey[Any] | str,
@@ -139,24 +180,34 @@ class ScopedState:
             return f"{prefix}global:{name}"
 
         if scope is StateScope.CHAT:
-            if self._chat_id is None:
-                raise StateError("CHAT state scope requires a chat_id on the update.")
+            chat_id = unwrap_or_raise(
+                option(self._chat_id).ok_or_else(
+                    lambda: StateError("CHAT state scope requires a chat_id on the update.")
+                )
+            )
 
-            return f"{prefix}chat:{self._chat_id}:{name}"
+            return f"{prefix}chat:{chat_id}:{name}"
 
         if scope is StateScope.USER:
-            if self._user_id is None:
-                raise StateError("USER state scope requires a user_id on the update.")
+            user_id = unwrap_or_raise(
+                option(self._user_id).ok_or_else(
+                    lambda: StateError("USER state scope requires a user_id on the update.")
+                )
+            )
 
-            return f"{prefix}user:{self._user_id}:{name}"
+            return f"{prefix}user:{user_id}:{name}"
 
         if scope is StateScope.CHAT_USER:
-            if self._chat_id is None or self._user_id is None:
-                raise StateError(
-                    "CHAT_USER state scope requires both chat_id and user_id."
+            pair = (
+                option(self._chat_id)
+                .and_then(lambda cid: option(self._user_id).map(lambda uid: (cid, uid)))
+                .ok_or_else(
+                    lambda: StateError("CHAT_USER state scope requires both chat_id and user_id.")
                 )
+            )
 
-            return f"{prefix}chat:{self._chat_id}:user:{self._user_id}:{name}"
+            chat_id, user_id = unwrap_or_raise(pair)
+            return f"{prefix}chat:{chat_id}:user:{user_id}:{name}"
 
         raise StateError(f"Unsupported StateScope: {scope!r}")
 

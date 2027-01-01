@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Self
 
+from ..fp import NOTHING, Option, Some, option
 from .entities import Chat, User
 
 __all__ = ["Callback", "Command", "Message", "Update"]
@@ -24,20 +25,16 @@ class Message:
 
     @property
     def content(self) -> str | None:
-        return self.text if self.text is not None else self.caption
+        return option(self.text).or_else(lambda: option(self.caption)).to_nullable()
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Self:
-        sender_raw = data.get("from")
-        reply_raw = data.get("reply_to_message")
-
-        user = User.from_dict(sender_raw) if isinstance(sender_raw, Mapping) else None
-        reply_to = cls.from_dict(reply_raw) if isinstance(reply_raw, Mapping) else None
+        reply_to = _mapping(data, "reply_to_message").map(cls.from_dict).to_nullable()
 
         return cls(
             message_id=int(data["message_id"]),
             chat=Chat.from_dict(data["chat"]),
-            user=user,
+            user=_mapping(data, "from").map(User.from_dict).to_nullable(),
             text=data.get("text"),
             caption=data.get("caption"),
             reply_to=reply_to,
@@ -56,11 +53,14 @@ class Command:
     message: Message
     mention: str | None = None
 
-    def arg(self, index: int, default: str | None = None) -> str | None:
+    def arg_opt(self, index: int) -> Option[str]:
         if -len(self.args) <= index < len(self.args):
-            return self.args[index]
+            return Some(self.args[index])
 
-        return default
+        return NOTHING
+
+    def arg(self, index: int, default: str | None = None) -> str | None:
+        return self.arg_opt(index).unwrap_or(default)
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,12 +84,11 @@ class Callback:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Self:
-        message_raw = data.get("message")
-
         message = (
-            Message.from_dict(message_raw)
-            if isinstance(message_raw, Mapping) and "chat" in message_raw
-            else None
+            _mapping(data, "message")
+            .filter(lambda m: "chat" in m)
+            .map(Message.from_dict)
+            .to_nullable()
         )
 
         return cls(
@@ -110,60 +109,58 @@ class Update:
 
     @property
     def chat(self) -> Chat | None:
-        if self.message is not None:
-            return self.message.chat
-
-        if self.callback is not None and self.callback.message is not None:
-            return self.callback.message.chat
-
-        return None
+        return (
+            option(self.message)
+            .or_else(lambda: option(self.callback).and_then(lambda cb: option(cb.message)))
+            .map(lambda msg: msg.chat)
+            .to_nullable()
+        )
 
     @property
     def chat_id(self) -> int | None:
-        chat = self.chat
-        return chat.id if chat is not None else None
+        return option(self.chat).map(lambda chat: chat.id).to_nullable()
 
     @property
     def user(self) -> User | None:
-        if self.callback is not None:
-            return self.callback.user
-
-        if self.message is not None:
-            return self.message.user
-
-        return None
+        return (
+            option(self.callback)
+            .map(lambda cb: cb.user)
+            .or_else(lambda: option(self.message).and_then(lambda m: option(m.user)))
+            .to_nullable()
+        )
 
     @property
     def user_id(self) -> int | None:
-        user = self.user
-        return user.id if user is not None else None
+        return option(self.user).map(lambda user: user.id).to_nullable()
 
     @property
     def message_id(self) -> int | None:
-        if self.message is not None:
-            return self.message.message_id
-
-        if self.callback is not None and self.callback.message is not None:
-            return self.callback.message.message_id
-
-        return None
+        return (
+            option(self.message)
+            .or_else(lambda: option(self.callback).and_then(lambda cb: option(cb.message)))
+            .map(lambda msg: msg.message_id)
+            .to_nullable()
+        )
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Self:
-        message_raw = data.get("message") or data.get("edited_message")
-        callback_raw = data.get("callback_query")
+        message = (
+            _mapping(data, "message")
+            .or_else(lambda: _mapping(data, "edited_message"))
+            .map(Message.from_dict)
+            .to_nullable()
+        )
+
+        callback = _mapping(data, "callback_query").map(Callback.from_dict).to_nullable()
 
         return cls(
             update_id=int(data.get("update_id", 0)),
-            message=(
-                Message.from_dict(message_raw)
-                if isinstance(message_raw, Mapping)
-                else None
-            ),
-            callback=(
-                Callback.from_dict(callback_raw)
-                if isinstance(callback_raw, Mapping)
-                else None
-            ),
+            message=message,
+            callback=callback,
             raw=dict(data),
         )
+
+
+def _mapping(data: Mapping[str, Any], key: str) -> Option[Mapping[str, Any]]:
+    value = data.get(key)
+    return Some(value) if isinstance(value, Mapping) else NOTHING
