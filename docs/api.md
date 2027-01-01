@@ -1,6 +1,6 @@
 # API reference
 
-Every public symbol is exported from `telegram_sdk`. You can also import directly from subpackages: `telegram_sdk.bot`, `telegram_sdk.models`, `telegram_sdk.routing`, `telegram_sdk.state`, `telegram_sdk.transport`, and `telegram_sdk.fp`.
+Every public symbol is exported from `kaepora`. You can also import directly from subpackages: `kaepora.bot`, `kaepora.models`, `kaepora.routing`, `kaepora.state`, `kaepora.transport`, and `kaepora.fp`.
 
 ## Bot
 
@@ -81,8 +81,8 @@ All models are frozen, slotted dataclasses with `from_dict` constructors:
 
 - `StateScope`: `CHAT`, `USER`, `CHAT_USER`, `GLOBAL`.
 - `StateKey[T](name, default=..., scope=None, ttl=None, encode=None, decode=None)`: Typed key descriptor. Enforces static type checks on `ScopedState.get` and `ScopedState.set`.
-- `KVStateStore(kv, *, prefix="tg", scope=StateScope.CHAT)`: Cloudflare Workers KV adapter. Forwards positive TTL values as `expirationTtl`.
-- `MemoryStateStore(*, prefix="tg", scope=StateScope.CHAT, clock=time.monotonic)`: In-memory store with lazy TTL expiry.
+- `KVStateStore(kv, *, prefix="kaepora", scope=StateScope.CHAT)`: Cloudflare Workers KV adapter. Forwards positive TTL values as `expirationTtl`.
+- `MemoryStateStore(*, prefix="kaepora", scope=StateScope.CHAT, clock=time.monotonic)`: In-memory store with lazy TTL expiry.
 - `ScopedState`: `await get(key, default=..., scope=None)`, `await get_opt(key, scope=None)`, `await set(key, value, *, ttl=None, scope=None)`, `await delete(key, *, scope=None)`.
 - `Session`: Stores `SessionState(step, history, data)` under one key. Methods: `await get()`, `await goto(step, *, data=None, merge=True)`, `await back(*, data=None, merge=True)`, `await clear()`.
 
@@ -102,7 +102,7 @@ All models are frozen, slotted dataclasses with `from_dict` constructors:
 
 ## Errors
 
-All library exceptions inherit from `TelegramSDKError`:
+All library exceptions inherit from `KaeporaError`:
 
 - `ConfigurationError`: Invalid token, command name, callback pattern, ID list, or `background=True` without `wait_until`.
 - `CallbackDataError`: Empty or over-64-byte UTF-8 `callback_data`.

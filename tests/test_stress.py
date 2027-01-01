@@ -7,13 +7,14 @@ from collections.abc import Coroutine
 from dataclasses import dataclass
 from typing import Any
 
-from telegram_sdk import (
+from kaepora import (
     Bot,
     Callback,
     CallbackPattern,
     Command,
     ConfigurationError,
     Context,
+    KaeporaError,
     KVStateStore,
     MemoryStateStore,
     MemoryTransport,
@@ -23,7 +24,6 @@ from telegram_sdk import (
     StateScope,
     TelegramAPI,
     TelegramAPIError,
-    TelegramSDKError,
     TestBot,
     TransportResponse,
     WorkersFetchTransport,
@@ -413,7 +413,7 @@ class ContextTransportAndWorkerEdgeTests(unittest.IsolatedAsyncioTestCase):
             await ctx.delete()
             await ctx.delete(message_id=5)
 
-            with self.assertRaises(TelegramSDKError):
+            with self.assertRaises(KaeporaError):
                 await ctx.ack()
 
             with self.assertRaises(StateError):
@@ -433,13 +433,13 @@ class ContextTransportAndWorkerEdgeTests(unittest.IsolatedAsyncioTestCase):
         async def on_inline(ctx: Context, cb: Callback) -> None:
             del cb
 
-            with self.assertRaises(TelegramSDKError):
+            with self.assertRaises(KaeporaError):
                 await ctx.reply("nope")
 
-            with self.assertRaises(TelegramSDKError):
+            with self.assertRaises(KaeporaError):
                 await ctx.edit("nope")
 
-            with self.assertRaises(TelegramSDKError):
+            with self.assertRaises(KaeporaError):
                 await ctx.delete()
 
             with self.assertRaises(StateError):

@@ -28,7 +28,7 @@ from typing import TypedDict
 
 from workers import WorkerEntrypoint
 
-from telegram_sdk import Bot, Command, Context, KVStateStore, StateKey, StateScope
+from kaepora import Bot, Command, Context, KVStateStore, StateKey, StateScope
 
 
 class Draft(TypedDict):
@@ -72,7 +72,7 @@ class Default(WorkerEntrypoint):
 `Session` stores the active step, bounded history stack, and accumulated data under one KV key. Commands run before message routes, so `/cancel` always escapes an active session:
 
 ```python
-from telegram_sdk import (
+from kaepora import (
     Bot,
     Callback,
     Command,
@@ -135,7 +135,7 @@ bot = (
 Use `arg_opt`, `get_opt`, `state_opt`, `store_opt`, and `call_result` to avoid nested `if ... is not None` checks and `try` blocks:
 
 ```python
-from telegram_sdk import Command, Context, Err, Ok, StateKey
+from kaepora import Command, Context, Err, Ok, StateKey
 
 LIMIT_KEY = StateKey[int]("limit", default=10)
 
@@ -191,7 +191,7 @@ class Default(WorkerEntrypoint):
 ```python
 import unittest
 
-from telegram_sdk import MemoryStateStore, StateScope, TestBot
+from kaepora import MemoryStateStore, StateScope, TestBot
 
 
 class TodoSessionTests(unittest.IsolatedAsyncioTestCase):

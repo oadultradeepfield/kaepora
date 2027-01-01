@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from typing import TypedDict
 
-from telegram_sdk import (
+from kaepora import (
     Bot,
     Callback,
     Command,

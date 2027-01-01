@@ -3,9 +3,9 @@ from .context import Context
 from .errors import (
     CallbackDataError,
     ConfigurationError,
+    KaeporaError,
     StateError,
     TelegramAPIError,
-    TelegramSDKError,
     UnwrapError,
 )
 from .fp import (
@@ -76,6 +76,7 @@ __all__ = [
     "Err",
     "InlineKeyboard",
     "KVStateStore",
+    "KaeporaError",
     "MemoryStateStore",
     "MemoryTransport",
     "Message",
@@ -96,7 +97,6 @@ __all__ = [
     "StateStore",
     "TelegramAPI",
     "TelegramAPIError",
-    "TelegramSDKError",
     "TestBot",
     "Transport",
     "TransportResponse",

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from telegram_sdk import (
+from kaepora import (
     NOTHING,
     Bot,
     Command,

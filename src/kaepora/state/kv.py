@@ -18,7 +18,7 @@ class KVStateStore:
         self,
         kv: Any,
         *,
-        prefix: str = "tg",
+        prefix: str = "kaepora",
         scope: StateScope = StateScope.CHAT,
     ) -> None:
         if kv is None:

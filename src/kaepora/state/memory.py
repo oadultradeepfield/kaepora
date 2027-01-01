@@ -17,7 +17,7 @@ class MemoryStateStore:
     def __init__(
         self,
         *,
-        prefix: str = "tg",
+        prefix: str = "kaepora",
         scope: StateScope = StateScope.CHAT,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:

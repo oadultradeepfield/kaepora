@@ -6,7 +6,7 @@ import unittest
 from dataclasses import dataclass
 from typing import Any
 
-from telegram_sdk import (
+from kaepora import (
     Bot,
     Command,
     ConfigurationError,

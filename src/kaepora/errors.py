@@ -3,34 +3,34 @@ from __future__ import annotations
 __all__ = [
     "CallbackDataError",
     "ConfigurationError",
+    "KaeporaError",
     "StateError",
     "TelegramAPIError",
-    "TelegramSDKError",
     "UnwrapError",
 ]
 
 
-class TelegramSDKError(Exception):
-    """Root exception for all telegram_sdk failures."""
+class KaeporaError(Exception):
+    """Root exception for all kaepora failures."""
 
 
-class ConfigurationError(TelegramSDKError):
+class ConfigurationError(KaeporaError):
     pass
 
 
-class CallbackDataError(TelegramSDKError):
+class CallbackDataError(KaeporaError):
     pass
 
 
-class StateError(TelegramSDKError):
+class StateError(KaeporaError):
     pass
 
 
-class UnwrapError(TelegramSDKError):
+class UnwrapError(KaeporaError):
     pass
 
 
-class TelegramAPIError(TelegramSDKError):
+class TelegramAPIError(KaeporaError):
     def __init__(
         self,
         method: str,

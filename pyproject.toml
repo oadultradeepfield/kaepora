@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "telegram-sdk"
+name = "kaepora"
 version = "0.1.0"
 description = "Zero-dependency Telegram Bot SDK for Cloudflare Python Workers."
 readme = "README.md"
@@ -12,7 +12,7 @@ requires-python = ">=3.12"
 dependencies = []
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/telegram_sdk"]
+packages = ["src/kaepora"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

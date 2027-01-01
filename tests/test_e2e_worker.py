@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any, TypedDict
 from unittest import mock
 
-from telegram_sdk import (
+from kaepora import (
     Bot,
     Callback,
     Command,
@@ -401,8 +401,8 @@ class EndToEndWorkerScenarioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent_api_calls[7][1]["text"], "Saved #1: Ship v1")
         self.assertEqual(sent_api_calls[8][1]["text"], "#1 [high] Ship v1")
         self.assertEqual(sent_api_calls[9][1]["text"], "Completed #1. Remaining: 0")
-        self.assertIn("tg:user:7:default_prio", env.PREFS_KV.entries)
-        self.assertNotIn("tg:chat:42:__session__", env.BOT_KV.entries)
+        self.assertIn("kaepora:user:7:default_prio", env.PREFS_KV.entries)
+        self.assertNotIn("kaepora:chat:42:__session__", env.BOT_KV.entries)
 
 
 if __name__ == "__main__":

@@ -151,7 +151,7 @@ def _get_header(request: Any, name: str) -> Option[str]:
 
 def _import_attr(module_name: str, attr_name: str) -> Option[Any]:
     # Dynamic import avoids missing-import errors outside Pyodide and avoids shadowing
-    # Cloudflare's top-level workers module with telegram_sdk.bot.workers.
+    # Cloudflare's top-level workers module with kaepora.bot.workers.
     try:
         module = importlib.import_module(module_name)
     except ImportError:

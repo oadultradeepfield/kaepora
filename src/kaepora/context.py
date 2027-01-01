@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from .errors import StateError, TelegramSDKError
+from .errors import KaeporaError, StateError
 from .fp import Option, option, unwrap_or_raise
 from .keyboard import KeyboardInput, normalize_reply_markup
 from .models import Chat, ParseMode, Update, User
@@ -151,7 +151,7 @@ class Context:
         """Send a message to the current chat.
 
         Pass parse_mode=None to disable the bot's default parse mode. Raise
-        TelegramSDKError when the update has no chat_id, such as an inline callback.
+        KaeporaError when the update has no chat_id, such as an inline callback.
         """
         chat_id = self._require_chat_id("reply")
 
@@ -180,7 +180,7 @@ class Context:
     ) -> Any:
         """Edit message_id or the current update's message.
 
-        Pass parse_mode=None to disable the default parse mode. Raise TelegramSDKError
+        Pass parse_mode=None to disable the default parse mode. Raise KaeporaError
         when no chat_id or message_id is available.
         """
         chat_id = self._require_chat_id("edit")
@@ -219,11 +219,11 @@ class Context:
     ) -> bool:
         """Answer the active callback query and mark it acknowledged to skip auto-ack.
 
-        Raise TelegramSDKError when called outside a callback handler.
+        Raise KaeporaError when called outside a callback handler.
         """
         callback = unwrap_or_raise(
             option(self.update.callback).ok_or_else(
-                lambda: TelegramSDKError(
+                lambda: KaeporaError(
                     "ctx.ack() can only be called inside a callback query handler."
                 )
             )
@@ -255,7 +255,7 @@ class Context:
     def _require_chat_id(self, action_name: str) -> int:
         return unwrap_or_raise(
             option(self.chat_id).ok_or_else(
-                lambda: TelegramSDKError(
+                lambda: KaeporaError(
                     f"Cannot call ctx.{action_name}(): update has no associated chat_id."
                 )
             )
@@ -270,7 +270,7 @@ class Context:
             option(explicit_id)
             .or_else(lambda: option(self.message_id))
             .ok_or_else(
-                lambda: TelegramSDKError(
+                lambda: KaeporaError(
                     f"Cannot {action_name} message: no message_id on update and none provided."
                 )
             )
