@@ -4,7 +4,7 @@ Each example assumes Python 3.12 or later and runs on Cloudflare Python Workers 
 
 ## Register a webhook and command menu
 
-Call `bot.set_webhook` and `bot.sync_commands` once after deployment using an admin route or setup script:
+Call `bot.set_webhook` and `bot.sync_commands` once after deployment from an admin route or setup script:
 
 ```python
 async def configure_bot(bot: Bot, token: str, secret: str) -> None:

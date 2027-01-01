@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "kaepora"
-version = "0.2.0"
+version = "0.2.1"
 description = "Zero-dependency Telegram Bot SDK for Cloudflare Python Workers."
 readme = "README.md"
 license = "MIT"

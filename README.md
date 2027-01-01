@@ -5,19 +5,21 @@
 <h1 align="center">kaepora</h1>
 
 <p align="center">
-  Zero-dependency Telegram Bot SDK for Cloudflare Python Workers.
+  Hoo hoot! Zero-dependency Telegram Bot SDK for Cloudflare Python Workers.
 </p>
 
 ---
 
-Named after Kaepora Gaebora, the messenger owl from *Ocarina of Time*, `kaepora` handles Telegram webhooks at Cloudflare's edge without repeating itself or dragging heavy frameworks into Pyodide.
+Named after Kaepora Gaebora from *Ocarina of Time*, `kaepora` runs Telegram bots on Cloudflare Python Workers with zero third-party runtime dependencies.
 
 ## Features
 
-- **Declarative routing:** Register `.command()`, `.callback()`, and `.message()` handlers at module import time and bind tokens, secrets, allowlists, and KV namespaces per request.
-- **Built-in webhook security:** Constant-time `X-Telegram-Bot-Api-Secret-Token` verification, chat and user allowlists, and a top-level error boundary that prevents Telegram retry loops.
-- **Cloudflare KV state and sessions:** Typed `StateKey` descriptors, configurable `StateScope` prefixes, multiple named KV stores, and single-key `Session` step navigation.
-- **Local testing with zero network calls:** `TestBot` swaps in `MemoryTransport` and `MemoryStateStore` so handlers run in `unittest` or `pytest`.
+`kaepora` handles webhook routing, access control, KV state, and local testing:
+
+- Register `.command()`, `.callback()`, and `.message()` handlers at import time, and bind tokens, secrets, allowlists, and KV namespaces per request.
+- Verify `X-Telegram-Bot-Api-Secret-Token` in constant time, enforce chat and user allowlists, and isolate handler errors so Telegram stops retrying failed webhooks.
+- Store per-chat or per-user JSON in Cloudflare KV with typed `StateKey` descriptors, named stores, and single-key `Session` steps.
+- Run commands, button clicks, and state checks locally through `TestBot` with in-memory transport and storage.
 
 ## Installation
 
@@ -49,17 +51,27 @@ from kaepora import (
     parse_id_list,
 )
 
+SPEECH = "Hoo hoot! Did you get all that?"
+BUTTONS = [[("No", "owl:repeat"), ("Yes", "owl:done")]]
+
 
 async def on_start(ctx: Context, cmd: Command) -> None:
-    name = cmd.arg(0, "there") or "there"
+    name = cmd.arg(0, "Link") or "Link"
     await ctx.reply(
-        f"Hello <b>{escape_html(name)}</b>.",
-        buttons=[[("Mark #1 done", "todo:done:1")]],
+        f"Hello <b>{escape_html(name)}</b>. {SPEECH}",
+        buttons=BUTTONS,
     )
 
 
+async def on_repeat(ctx: Context, callback: Callback) -> None:
+    del callback
+    await ctx.edit(f"All right then, I will repeat it! {SPEECH}", buttons=BUTTONS)
+
+
 async def on_done(ctx: Context, callback: Callback) -> None:
-    await ctx.edit(f"Completed #{callback.params['id']}.")
+    del callback
+    await ctx.ack("Hoo hoot!")
+    await ctx.edit("Off you go then.")
 
 
 async def on_message(ctx: Context, message: Message) -> None:
@@ -69,7 +81,8 @@ async def on_message(ctx: Context, message: Message) -> None:
 bot = (
     Bot()
     .command("/start", on_start, description="Start the bot")
-    .callback("todo:done:{id}", on_done)
+    .callback("owl:repeat", on_repeat)
+    .callback("owl:done", on_done)
     .message(on_message)
 )
 
@@ -101,7 +114,7 @@ id = "<your-kv-namespace-id>"
 
 ## Handling errors
 
-Unhandled handler exceptions route to `.on_error(handler)` or log when `reraise` is `False`, while the webhook still returns HTTP `200` so Telegram does not retry failing updates. Direct API failures raise `TelegramAPIError` with `method`, `status_code`, `error_code`, and `description`:
+Unhandled handler exceptions route to `.on_error(handler)` or log when `reraise` is `False`. The webhook still returns HTTP `200` so Telegram does not retry failing updates. Direct API failures raise `TelegramAPIError` with `method`, `status_code`, `error_code`, and `description`:
 
 ```python
 from kaepora import Context, TelegramAPIError
@@ -126,13 +139,13 @@ from kaepora import TestBot
 
 
 class BotTests(unittest.IsolatedAsyncioTestCase):
-    async def test_start_and_done(self) -> None:
+    async def test_start_and_repeat(self) -> None:
         runner = TestBot(bot)
-        await runner.send_command("/start Ada")
-        await runner.click("todo:done:1")
+        await runner.send_command("/start Link")
+        await runner.click("owl:repeat")
 
-        self.assertEqual(runner.replies[0]["text"], "Hello <b>Ada</b>.")
-        self.assertEqual(runner.edits[0]["text"], "Completed #1.")
+        self.assertIn("Link", runner.replies[0]["text"])
+        self.assertIn("repeat it", runner.edits[0]["text"])
         self.assertEqual(len(runner.acks), 1)
 ```
 
@@ -144,13 +157,14 @@ PYTHONPATH=src python3 -m unittest discover -s tests -v
 
 ## Documentation
 
+Read the reference and recipes in `docs/`:
+
 - [API reference](https://github.com/oadultradeepfield/kaepora/blob/main/docs/api.md) documents every public class, method, predicate, and exception.
 - [Examples](https://github.com/oadultradeepfield/kaepora/blob/main/docs/examples.md) covers webhook registration, multiple KV namespaces, multi-step sessions, background execution, and testing.
 
 ## Requirements
 
-- Python 3.12 or later.
-- Zero third-party runtime dependencies.
+`kaepora` requires Python 3.12 or later and has zero third-party runtime dependencies.
 
 ## License
 

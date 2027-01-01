@@ -13,24 +13,29 @@ All registration methods return `self` for chaining:
 - `allow_chats(chat_ids)`: Restrict handling to these chat IDs. Merges with runtime `allowed_chats`.
 - `allow_users(user_ids)`: Restrict handling to these user IDs. Merges with runtime `allowed_users`.
 - `command(name, handler, *, description=None)`: Register a handler with signature `async def handler(ctx: Context, cmd: Command)`. Normalizes leading `/` and case. Commands run before message routes.
-- `callback(pattern, handler, *, when=None)`: Register a handler with signature `async def handler(ctx: Context, cb: Callback)`. Evaluates in registration order. Auto-acknowledges the query when `auto_ack` is `True` and the handler does not call `ctx.ack()`.
-- `message(handler, *, when=None)`: Register a handler with signature `async def handler(ctx: Context, msg: Message)`. Evaluates in registration order.
+- `callback(pattern, handler, *, when=None)`: Register a handler with signature `async def handler(ctx: Context, callback: Callback)`. Evaluates in registration order. Auto-acknowledges the query when `auto_ack` is `True` and the handler does not call `ctx.ack()`.
+- `message(handler, *, when=None)`: Register a handler with signature `async def handler(ctx: Context, message: Message)`. Evaluates in registration order.
 - `on_unauthorized(handler)`: Register `async def handler(ctx: Context)` for updates rejected by `allow_chats` or `allow_users`.
 - `on_error(handler)`: Register `async def handler(ctx: Context, err: Exception)` for uncaught handler exceptions.
 
 ### Execution and setup methods
 
-- `await bot.handle_worker_request(request, *, token, webhook_secret=None, transport=None, state=None, stores=None, env=None, allowed_chats=None, allowed_users=None, wait_until=None, background=False, response_factory=None)`: Validate HTTP `POST` (returns `405` otherwise), verify `X-Telegram-Bot-Api-Secret-Token` in constant time (returns `401` on mismatch), parse the JSON object (returns `400` on invalid input), and dispatch. Runs inline by default. Pass `background=True` and `wait_until=self.ctx.waitUntil` to return `200` immediately.
+Call these methods to dispatch updates or register your bot with Telegram:
+
+- `await bot.handle_worker_request(request, *, token, webhook_secret=None, transport=None, state=None, stores=None, env=None, allowed_chats=None, allowed_users=None, wait_until=None, background=False, response_factory=None)`: Validate HTTP `POST`, verify `X-Telegram-Bot-Api-Secret-Token` in constant time, parse the JSON object, and dispatch the update. Return `405` for non-POST requests, `401` on secret mismatch, `400` for invalid JSON, and `200` after dispatch. Runs inline by default. Pass `background=True` and `wait_until=self.ctx.waitUntil` to return `200` before the handler completes.
 - `await bot.handle_update(raw_update, *, token, transport=None, state=None, stores=None, env=None, allowed_chats=None, allowed_users=None, reraise=False) -> bool`: Parse and dispatch one update dictionary. Returns `True` when a route handles the update.
 - `await bot.set_webhook(url, *, token, secret_token=None, allowed_updates=None, drop_pending_updates=False, transport=None) -> bool`: Call Telegram `setWebhook`.
 - `await bot.sync_commands(*, token, transport=None) -> bool`: Call Telegram `setMyCommands` for every registered command that sets `description`.
 - `parse_id_list(raw: str | None) -> frozenset[int]`: Parse comma-separated integer IDs from environment strings. Raises `ConfigurationError` on invalid tokens.
+- `WebhookResponse(status, body)`: Frozen, slotted dataclass returned by `handle_worker_request` outside Cloudflare Workers.
 
 ## Context
 
-`Context` is passed as the first argument to every handler.
+`Bot` passes `Context` as the first argument to every handler.
 
-### Properties
+### Attributes and properties
+
+Each `Context` exposes these attributes and read-only properties:
 
 - `update`: Parsed `Update`.
 - `chat`, `chat_id`, `user`, `user_id`, `message_id`: Optional metadata extracted from the active message or callback query.
@@ -40,6 +45,8 @@ All registration methods return `self` for chaining:
 - `state`: Primary `ScopedState`. Raises `StateError` if no `state` store was passed.
 
 ### Methods
+
+Use these methods to access stores and send Telegram API actions:
 
 - `store(name) -> ScopedState`: Return a named store from `stores`. Raises `StateError` if absent.
 - `session(key="__session__", *, store=None, scope=None, max_history=10, ttl=None) -> Session`: Build a single-key `Session` on the primary or named store.
@@ -51,7 +58,7 @@ All registration methods return `self` for chaining:
 
 ## Models
 
-All models are frozen, slotted dataclasses with `from_dict` constructors:
+`ParseMode` is a `StrEnum`. The remaining event models are frozen, slotted dataclasses (`User`, `Chat`, `Message`, `Callback`, and `Update` expose `from_dict` constructors):
 
 - `ParseMode`: `ParseMode.HTML`, `ParseMode.MARKDOWN_V2`.
 - `User`: `id`, `first_name`, `last_name`, `username`, `is_bot`, `language_code`, `full_name`.
@@ -63,7 +70,9 @@ All models are frozen, slotted dataclasses with `from_dict` constructors:
 
 ## Keyboards and HTML
 
-- `Button.callback(text, data)`: Create an inline callback button. Raises `CallbackDataError` when `data` is empty or exceeds `MAX_CALLBACK_DATA_BYTES` (64 UTF-8 bytes).
+Build inline keyboards and escape HTML with these helpers:
+
+- `Button.callback(text, data)`: Create an inline callback button. Raises `CallbackDataError` when `data` is empty or exceeds `MAX_CALLBACK_DATA_BYTES`, which is `64` UTF-8 bytes.
 - `Button.link(text, url)`: Create an inline URL button.
 - `InlineKeyboard().row(*buttons)`: Build rows of `Button` instances or `(label, callback_data)` tuples.
 - `normalize_reply_markup(buttons)`: Convert an `InlineKeyboard` or row sequences into a Telegram `reply_markup` dictionary and drop empty rows.
@@ -71,24 +80,31 @@ All models are frozen, slotted dataclasses with `from_dict` constructors:
 
 ## Routing and predicates
 
+Filter callback queries and messages with patterns and predicates:
+
 - `CallbackPattern.compile(pattern)`: Match literal text, `{param}` for one colon-delimited segment, or `{*param}` for the remainder of `callback_data`. Raises `ConfigurationError` on invalid syntax or duplicate parameter names.
 - Built-in predicates for `when=`: `has_text`, `has_photo`, `has_document`, `has_voice`, `is_private`, `is_group`, `at_step(step, *, key="__session__", store=None, scope=None)`.
 - Predicate combinators: `all_of(*predicates)`, `any_of(*predicates)`, `none_of(*predicates)`. All combinators accept both sync and async predicates and short-circuit.
 
 ## State and sessions
 
+Persist scoped JSON state and multi-step sessions with these types:
+
 - `StateScope`: `CHAT`, `USER`, `CHAT_USER`, `GLOBAL`.
 - `StateKey[T](name, default=..., scope=None, ttl=None, encode=None, decode=None)`: Typed key descriptor. Enforces static type checks on `ScopedState.get` and `ScopedState.set`.
+- `StateStore`: Protocol with `prefix`, `default_scope`, `get_raw`, `put_raw`, and `delete_raw`.
 - `KVStateStore(kv, *, prefix="kaepora", scope=StateScope.CHAT)`: Cloudflare Workers KV adapter. Forwards positive TTL values as `expirationTtl`.
 - `MemoryStateStore(*, prefix="kaepora", scope=StateScope.CHAT, clock=time.monotonic)`: In-memory store with lazy TTL expiry.
-- `ScopedState`: `await get(key, default=..., scope=None)`, `await set(key, value, *, ttl=None, scope=None)`, `await delete(key, *, scope=None)`.
+- `ScopedState`: `await get(key, default=..., *, scope=None)`, `await set(key, value, *, ttl=None, scope=None)`, `await delete(key, *, scope=None)`.
 - `Session`: Stores `SessionState(step, history, data)` under one key. Methods: `await get()`, `await goto(step, *, data=None, merge=True)`, `await back(*, data=None, merge=True)`, `await clear()`.
 
 ## Transport and testing
 
+Inject custom HTTP transports or run bots in memory with these classes:
+
 - `Transport`: Protocol with `async def post_json(url, payload) -> TransportResponse`.
 - `WorkersFetchTransport`: Uses `pyodide.http.pyfetch` and falls back to `js.fetch`.
-- `MemoryTransport(responder=None)`: In-memory fake recording `RecordedCall` entries in `.calls`.
+- `MemoryTransport(responder=None)`: In-memory transport that records `RecordedCall` entries in `.calls`. Accepts an optional `ResponseHandler` callable.
 - `TelegramAPI(token, transport, *, base_url="https://api.telegram.org")`: Exposes `await call(method, payload=None)`.
 - `TestBot(bot, *, token="test-token", transport=None, state=None, stores=None, env=None, allowed_chats=None, allowed_users=None, reraise=True)`: Local test runner with `send_command`, `send_message`, `click`, `send_update`, `calls`, `replies`, `edits`, `acks`, and `clear_calls`.
 
