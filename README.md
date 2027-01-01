@@ -1,6 +1,14 @@
-# telegram-sdk
+<p align="center">
+  <img src="docs/assets/kaepora.png" width="180" alt="Kaepora pixel-art owl mascot" />
+</p>
 
-`telegram-sdk` is a zero-dependency Python library for building Telegram bots on Cloudflare Python Workers.
+<h1 align="center">kaepora</h1>
+
+<p align="center">
+  Zero-dependency Telegram Bot SDK for Cloudflare Python Workers.
+</p>
+
+---
 
 Define routes once at module import time and bind your bot token, webhook secret, allowlists, and KV namespaces on each request.
 
@@ -9,18 +17,18 @@ Define routes once at module import time and bind your bot token, webhook secret
 Read the guides in `docs/` for full coverage:
 
 - [API reference](docs/api.md) lists every exported class, method, and exception.
-- [Examples](docs/examples.md) shows complete Cloudflare Workers recipes for KV state, multi-step sessions, background tasks, and testing.
+- [Examples](docs/examples.md) shows Cloudflare Workers recipes for KV state, multi-step sessions, background tasks, and testing.
 
 ## Installation
 
-Install the package from a local checkout or Git URL with `uv` or `pip`:
+Install from PyPI with `uv` or `pip`:
 
 ```sh
-uv add /path/to/telegram-sdk
+uv add kaepora
 ```
 
 ```sh
-pip install /path/to/telegram-sdk
+pip install kaepora
 ```
 
 ## Usage
@@ -30,7 +38,7 @@ Create a `Bot` at module top level, then forward incoming `fetch` requests to `b
 ```python
 from workers import WorkerEntrypoint
 
-from telegram_sdk import (
+from kaepora import (
     Bot,
     Callback,
     Command,
@@ -41,27 +49,38 @@ from telegram_sdk import (
     parse_id_list,
 )
 
+PROMPT = "Hoo hoot! Did you get all that?"
+BUTTONS = [[("No", "owl:repeat"), ("Yes", "owl:done")]]
+
 
 async def on_start(ctx: Context, cmd: Command) -> None:
-    name = cmd.arg_opt(0).unwrap_or("there")
+    name = cmd.arg_opt(0).unwrap_or("traveler")
     await ctx.reply(
-        f"Hello <b>{escape_html(name)}</b>",
-        buttons=[[("Done #1", "todo:done:1")]],
+        f"Hello <b>{escape_html(name)}</b>. {PROMPT}",
+        buttons=BUTTONS,
     )
 
 
-async def on_done(ctx: Context, cb: Callback) -> None:
-    await ctx.edit(f"Marked #{cb.params['id']} done.")
+async def on_repeat(ctx: Context, callback: Callback) -> None:
+    del callback
+    await ctx.edit(f"All right then, I will repeat it! {PROMPT}", buttons=BUTTONS)
 
 
-async def on_message(ctx: Context, msg: Message) -> None:
-    await ctx.reply(f"Echo: {escape_html(msg.text or '')}")
+async def on_done(ctx: Context, callback: Callback) -> None:
+    del callback
+    await ctx.ack("Hoo hoot!")
+    await ctx.edit("Off you go then.")
+
+
+async def on_message(ctx: Context, message: Message) -> None:
+    await ctx.reply(f"Echo: {escape_html(message.text or '')}")
 
 
 bot = (
     Bot()
     .command("/start", on_start, description="Start the bot")
-    .callback("todo:done:{id}", on_done)
+    .callback("owl:repeat", on_repeat)
+    .callback("owl:done", on_done)
     .message(on_message)
 )
 
@@ -98,7 +117,7 @@ Unhandled handler exceptions route to `.on_error(handler)` or log without failin
 For direct API calls that should not raise `TelegramAPIError`, use `ctx.api.call_result`:
 
 ```python
-from telegram_sdk import Err, Ok
+from kaepora import Err, Ok
 
 
 async def notify(ctx: Context, cmd: Command) -> None:
@@ -118,14 +137,14 @@ Use `TestBot` to run handlers against in-memory transport and state stores witho
 ```python
 import unittest
 
-from telegram_sdk import TestBot
+from kaepora import TestBot
 
 
 class BotTests(unittest.IsolatedAsyncioTestCase):
     async def test_start(self) -> None:
         runner = TestBot(bot)
-        await runner.send_command("/start Ada")
-        self.assertEqual(runner.replies[0]["text"], "Hello <b>Ada</b>")
+        await runner.send_command("/start Link")
+        self.assertIn("Link", runner.replies[0]["text"])
 ```
 
 Run the repository test suite from the project root:
