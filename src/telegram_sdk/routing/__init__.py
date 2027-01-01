@@ -2,7 +2,8 @@ from .commands import normalize_command_name, parse_command
 from .patterns import CallbackPattern
 from .predicates import (
     Predicate,
-    and_,
+    all_of,
+    any_of,
     at_step,
     eval_predicate,
     has_document,
@@ -11,14 +12,14 @@ from .predicates import (
     has_voice,
     is_group,
     is_private,
-    not_,
-    or_,
+    none_of,
 )
 
 __all__ = [
     "CallbackPattern",
     "Predicate",
-    "and_",
+    "all_of",
+    "any_of",
     "at_step",
     "eval_predicate",
     "has_document",
@@ -27,8 +28,7 @@ __all__ = [
     "has_voice",
     "is_group",
     "is_private",
+    "none_of",
     "normalize_command_name",
-    "not_",
-    "or_",
     "parse_command",
 ]

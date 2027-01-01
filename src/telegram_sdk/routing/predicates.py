@@ -9,7 +9,8 @@ from ..state import StateScope
 
 __all__ = [
     "Predicate",
-    "and_",
+    "all_of",
+    "any_of",
     "at_step",
     "eval_predicate",
     "has_document",
@@ -18,8 +19,7 @@ __all__ = [
     "has_voice",
     "is_group",
     "is_private",
-    "not_",
-    "or_",
+    "none_of",
 ]
 
 type Predicate[E] = Callable[[Context, E], bool | Awaitable[bool]]
@@ -72,8 +72,8 @@ def at_step(
     return _matches
 
 
-def and_[E](*predicates: Predicate[E]) -> Predicate[E]:
-    """Combine sync and async predicates with short-circuit logical AND."""
+def all_of[E](*predicates: Predicate[E]) -> Predicate[E]:
+    """Match when every predicate returns True. Short-circuits on the first False."""
 
     async def _combined(ctx: Context, event: E) -> bool:
         for predicate in predicates:
@@ -85,8 +85,8 @@ def and_[E](*predicates: Predicate[E]) -> Predicate[E]:
     return _combined
 
 
-def or_[E](*predicates: Predicate[E]) -> Predicate[E]:
-    """Combine sync and async predicates with short-circuit logical OR."""
+def any_of[E](*predicates: Predicate[E]) -> Predicate[E]:
+    """Match when at least one predicate returns True. Short-circuits on the first True."""
 
     async def _combined(ctx: Context, event: E) -> bool:
         for predicate in predicates:
@@ -98,11 +98,17 @@ def or_[E](*predicates: Predicate[E]) -> Predicate[E]:
     return _combined
 
 
-def not_[E](predicate: Predicate[E]) -> Predicate[E]:
-    async def _negated(ctx: Context, event: E) -> bool:
-        return not await eval_predicate(predicate, ctx, event)
+def none_of[E](*predicates: Predicate[E]) -> Predicate[E]:
+    """Match when every predicate returns False. Short-circuits on the first True."""
 
-    return _negated
+    async def _combined(ctx: Context, event: E) -> bool:
+        for predicate in predicates:
+            if await eval_predicate(predicate, ctx, event):
+                return False
+
+        return True
+
+    return _combined
 
 
 async def eval_predicate[E](

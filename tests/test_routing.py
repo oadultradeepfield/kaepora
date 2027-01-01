@@ -14,7 +14,7 @@ from telegram_sdk import (
     Message,
     ParseMode,
     TestBot,
-    and_,
+    all_of,
     escape_html,
     has_photo,
     has_text,
@@ -53,7 +53,7 @@ class RoutingAndContextTests(unittest.IsolatedAsyncioTestCase):
             .command("/start", on_start, description="Start bot")
             .callback("todo:done:{id}", on_done)
             .message(on_photo, when=has_photo)
-            .message(on_text, when=and_(has_text, is_private))
+            .message(on_text, when=all_of(has_text, is_private))
         )
 
         runner = TestBot(bot, env={"stage": "dev"})

@@ -27,12 +27,13 @@ from telegram_sdk import (
     TestBot,
     TransportResponse,
     WorkersFetchTransport,
-    and_,
+    all_of,
+    any_of,
     at_step,
     has_document,
     has_voice,
     is_group,
-    or_,
+    none_of,
 )
 
 
@@ -268,10 +269,10 @@ class RoutingEdgeTests(unittest.IsolatedAsyncioTestCase):
 
         bot = (
             Bot()
-            .message(on_doc, when=and_(first_false, should_not_run))
+            .message(on_doc, when=all_of(first_false, should_not_run))
             .message(on_doc, when=has_document)
             .message(on_voice, when=has_voice)
-            .message(on_group_msg, when=or_(first_true, should_not_run))
+            .message(on_group_msg, when=any_of(first_true, should_not_run))
             .message(on_group_msg, when=is_group)
         )
 
@@ -288,6 +289,12 @@ class RoutingEdgeTests(unittest.IsolatedAsyncioTestCase):
         await runner.send_message("hi", chat_type="supergroup")
         self.assertEqual(runner.replies[-1]["text"], "group")
         self.assertEqual(calls, ["first_false", "first_true"])
+
+        # Verify none_of short-circuits across multiple predicates
+        calls.clear()
+        none_bot = Bot().message(on_doc, when=none_of(first_true, should_not_run))
+        self.assertFalse(await TestBot(none_bot).send_message("skip"))
+        self.assertEqual(calls, ["first_true"])
 
 
 class StateAndSessionEdgeTests(unittest.IsolatedAsyncioTestCase):

@@ -16,10 +16,10 @@ from telegram_sdk import (
     StateKey,
     StateScope,
     TestBot,
-    and_,
+    all_of,
     at_step,
     has_photo,
-    not_,
+    none_of,
 )
 
 
@@ -131,7 +131,7 @@ class StateAndSessionTests(unittest.IsolatedAsyncioTestCase):
             .command("/new", on_new)
             .command("/cancel", on_cancel)
             .callback("session:back", on_back)
-            .message(on_title, when=and_(at_step("title"), not_(has_photo)))
+            .message(on_title, when=all_of(at_step("title"), none_of(has_photo)))
         )
 
         runner = TestBot(bot)

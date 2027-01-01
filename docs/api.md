@@ -75,7 +75,7 @@ All models are frozen, slotted dataclasses with `from_dict` constructors:
 
 - `CallbackPattern.compile(pattern)`: Match literal text, `{param}` for one colon-delimited segment, or `{*param}` for the remainder of `callback_data`. Raises `ConfigurationError` on invalid syntax or duplicate parameter names.
 - Built-in predicates for `when=`: `has_text`, `has_photo`, `has_document`, `has_voice`, `is_private`, `is_group`, `at_step(step, *, key="__session__", store=None, scope=None)`.
-- Predicate combinators: `and_(*predicates)`, `or_(*predicates)`, `not_(predicate)`. All combinators accept both sync and async predicates and short-circuit.
+- Predicate combinators: `all_of(*predicates)`, `any_of(*predicates)`, `none_of(*predicates)`. All combinators accept both sync and async predicates and short-circuit.
 
 ## State and sessions
 

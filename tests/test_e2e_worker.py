@@ -18,7 +18,7 @@ from telegram_sdk import (
     StateKey,
     StateScope,
     WorkersFetchTransport,
-    and_,
+    all_of,
     at_step,
     escape_html,
     has_text,
@@ -278,7 +278,7 @@ class EndToEndWorkerScenarioTests(unittest.IsolatedAsyncioTestCase):
             .callback("todo:back", on_back)
             .callback("todo:save", on_save)
             .callback("todo:done:{id}", on_done)
-            .message(on_title, when=and_(at_step("title"), has_text))
+            .message(on_title, when=all_of(at_step("title"), has_text))
         )
 
         env = _SimWorkerEnv(

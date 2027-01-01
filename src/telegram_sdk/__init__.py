@@ -29,7 +29,8 @@ from .keyboard import (
 from .models import Callback, Chat, Command, Message, ParseMode, Update, User
 from .routing import (
     CallbackPattern,
-    and_,
+    all_of,
+    any_of,
     at_step,
     has_document,
     has_photo,
@@ -37,8 +38,7 @@ from .routing import (
     has_voice,
     is_group,
     is_private,
-    not_,
-    or_,
+    none_of,
 )
 from .state import (
     KVStateStore,
@@ -105,7 +105,8 @@ __all__ = [
     "User",
     "WebhookResponse",
     "WorkersFetchTransport",
-    "and_",
+    "all_of",
+    "any_of",
     "at_step",
     "escape_html",
     "has_document",
@@ -114,10 +115,9 @@ __all__ = [
     "has_voice",
     "is_group",
     "is_private",
+    "none_of",
     "normalize_reply_markup",
-    "not_",
     "option",
-    "or_",
     "parse_id_list",
     "unwrap_or_raise",
 ]

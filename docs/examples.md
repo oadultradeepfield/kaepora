@@ -78,7 +78,7 @@ from telegram_sdk import (
     Command,
     Context,
     Message,
-    and_,
+    all_of,
     at_step,
     escape_html,
     has_text,
@@ -126,7 +126,7 @@ bot = (
     .command("/cancel", on_cancel, description="Cancel active session")
     .callback("session:back", on_back)
     .callback("session:save", on_save)
-    .message(on_title, when=and_(at_step("title"), has_text))
+    .message(on_title, when=all_of(at_step("title"), has_text))
 )
 ```
 
