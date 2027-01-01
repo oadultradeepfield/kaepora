@@ -7,7 +7,13 @@ from ..errors import ConfigurationError
 
 __all__ = ["CallbackPattern"]
 
-_TOKEN_RE = re.compile(r"\{(\*?)([A-Za-z_][A-Za-z0-9_]*)\}")
+_PLACEHOLDER_SPLIT_RE = re.compile(r"(\{[^{}]*\})")
+
+
+@dataclass(frozen=True, slots=True)
+class _Placeholder:
+    name: str
+    wildcard: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,35 +36,9 @@ class CallbackPattern:
         if "{" not in pattern and "}" not in pattern:
             return cls(raw=pattern, _regex=None)
 
-        regex_parts: list[str] = ["^"]
-        seen_names: set[str] = set()
-        cursor = 0
-
-        for match in _TOKEN_RE.finditer(pattern):
-            literal = pattern[cursor : match.start()]
-            if "{" in literal or "}" in literal:
-                raise ConfigurationError(f"Invalid brace syntax in pattern {pattern!r}.")
-
-            regex_parts.append(re.escape(literal))
-
-            wildcard, name = match.group(1), match.group(2)
-            if name in seen_names:
-                raise ConfigurationError(
-                    f"Duplicate parameter {name!r} in callback pattern {pattern!r}."
-                )
-
-            seen_names.add(name)
-            segment_expr = ".+" if wildcard else "[^:]+"
-            regex_parts.append(f"(?P<{name}>{segment_expr})")
-            cursor = match.end()
-
-        tail = pattern[cursor:]
-        if "{" in tail or "}" in tail:
-            raise ConfigurationError(f"Invalid brace syntax in pattern {pattern!r}.")
-
-        regex_parts.append(re.escape(tail))
-        regex_parts.append("$")
-        return cls(raw=pattern, _regex=re.compile("".join(regex_parts)))
+        tokens = _tokenize(pattern)
+        _ensure_unique_names(tokens, pattern)
+        return cls(raw=pattern, _regex=_build_regex(tokens))
 
     def match(self, data: str) -> dict[str, str] | None:
         if self._regex is None:
@@ -66,3 +46,65 @@ class CallbackPattern:
 
         matched = self._regex.match(data)
         return matched.groupdict() if matched is not None else None
+
+
+def _tokenize(pattern: str) -> list[str | _Placeholder]:
+    tokens: list[str | _Placeholder] = []
+
+    for part in _PLACEHOLDER_SPLIT_RE.split(pattern):
+        if not part:
+            continue
+
+        if part.startswith("{") and part.endswith("}"):
+            tokens.append(_parse_placeholder(part, pattern))
+        else:
+            tokens.append(_validate_literal(part, pattern))
+
+    return tokens
+
+
+def _parse_placeholder(token: str, pattern: str) -> _Placeholder:
+    inner = token[1:-1]
+    wildcard = inner.startswith("*")
+    name = inner[1:] if wildcard else inner
+
+    if not name or not name.isascii() or not name.isidentifier():
+        raise ConfigurationError(f"Invalid placeholder {token!r} in pattern {pattern!r}.")
+
+    return _Placeholder(name=name, wildcard=wildcard)
+
+
+def _validate_literal(text: str, pattern: str) -> str:
+    if "{" in text or "}" in text:
+        raise ConfigurationError(f"Invalid brace syntax in pattern {pattern!r}.")
+
+    return text
+
+
+def _ensure_unique_names(tokens: list[str | _Placeholder], pattern: str) -> None:
+    seen: set[str] = set()
+
+    for token in tokens:
+        if not isinstance(token, _Placeholder):
+            continue
+
+        if token.name in seen:
+            raise ConfigurationError(
+                f"Duplicate parameter {token.name!r} in callback pattern {pattern!r}."
+            )
+
+        seen.add(token.name)
+
+
+def _build_regex(tokens: list[str | _Placeholder]) -> re.Pattern[str]:
+    parts = ["^"]
+
+    for token in tokens:
+        if isinstance(token, _Placeholder):
+            expr = ".+" if token.wildcard else "[^:]+"
+            parts.append(f"(?P<{token.name}>{expr})")
+        else:
+            parts.append(re.escape(token))
+
+    parts.append("$")
+    return re.compile("".join(parts))

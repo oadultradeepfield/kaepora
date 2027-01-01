@@ -1,21 +1,16 @@
 from __future__ import annotations
 
-import re
-
 from ..errors import ConfigurationError
 from ..models import Command, Message
 
 __all__ = ["normalize_command_name", "parse_command"]
 
-_COMMAND_TOKEN_RE = re.compile(r"^/([A-Za-z0-9_]{1,32})(?:@([A-Za-z0-9_]+))?$")
+MAX_COMMAND_LENGTH = 32
 
 
 def normalize_command_name(name: str) -> str:
-    cleaned = name.strip()
-    if cleaned.startswith("/"):
-        cleaned = cleaned[1:]
-
-    if not cleaned or not re.fullmatch(r"[A-Za-z0-9_]{1,32}", cleaned):
+    cleaned = name.strip().removeprefix("/")
+    if not _is_command_name(cleaned):
         raise ConfigurationError(f"Invalid Telegram command name: {name!r}")
 
     return cleaned.lower()
@@ -27,12 +22,11 @@ def parse_command(message: Message) -> Command | None:
         return None
 
     parts = text.split(maxsplit=1)
-    match = _COMMAND_TOKEN_RE.match(parts[0])
-    if match is None:
+    header = _parse_header(parts[0])
+    if header is None:
         return None
 
-    name = match.group(1).lower()
-    mention = match.group(2).lower() if match.group(2) else None
+    name, mention = header
     raw_args = parts[1].strip() if len(parts) > 1 else ""
     # Split on whitespace instead of shlex so unmatched quotes in user text never fail.
     args = tuple(raw_args.split()) if raw_args else ()
@@ -44,3 +38,28 @@ def parse_command(message: Message) -> Command | None:
         message=message,
         mention=mention,
     )
+
+
+def _parse_header(token: str) -> tuple[str, str | None] | None:
+    body = token.removeprefix("/")
+    name, has_mention, mention = body.partition("@")
+
+    if not _is_command_name(name):
+        return None
+
+    if has_mention and not _is_bot_mention(mention):
+        return None
+
+    return name.lower(), (mention.lower() if has_mention else None)
+
+
+def _is_command_name(value: str) -> bool:
+    return 1 <= len(value) <= MAX_COMMAND_LENGTH and _is_ascii_word(value)
+
+
+def _is_bot_mention(value: str) -> bool:
+    return bool(value) and _is_ascii_word(value)
+
+
+def _is_ascii_word(value: str) -> bool:
+    return all(ch.isascii() and (ch.isalnum() or ch == "_") for ch in value)
