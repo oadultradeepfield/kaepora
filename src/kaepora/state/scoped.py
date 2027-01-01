@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import copy
 import json
 from typing import Any, overload
 
 from .._fp import NOTHING, Option, Some, option, unwrap_or_raise
 from ..errors import StateError
-from .keys import UNSET, StateKey, StateScope, StateStore
+from .keys import UNSET, BaseStateKey, DefaultStateKey, StateKey, StateScope, StateStore
 
 __all__ = ["ScopedState"]
 
@@ -32,6 +33,14 @@ class ScopedState:
     @overload
     async def get[T](
         self,
+        key: DefaultStateKey[T],
+        *,
+        scope: StateScope | None = None,
+    ) -> T: ...
+
+    @overload
+    async def get[T](
+        self,
         key: StateKey[T],
         *,
         scope: StateScope | None = None,
@@ -40,7 +49,7 @@ class ScopedState:
     @overload
     async def get[T, D](
         self,
-        key: StateKey[T],
+        key: BaseStateKey[T],
         default: D,
         *,
         scope: StateScope | None = None,
@@ -57,7 +66,7 @@ class ScopedState:
 
     async def get(
         self,
-        key: StateKey[Any] | str,
+        key: BaseStateKey[Any] | str,
         default: Any = UNSET,
         *,
         scope: StateScope | None = None,
@@ -72,7 +81,7 @@ class ScopedState:
     @overload
     async def set[T](
         self,
-        key: StateKey[T],
+        key: BaseStateKey[T],
         value: T,
         *,
         ttl: int | None = None,
@@ -91,7 +100,7 @@ class ScopedState:
 
     async def set(
         self,
-        key: StateKey[Any] | str,
+        key: BaseStateKey[Any] | str,
         value: Any,
         *,
         ttl: int | None = None,
@@ -99,7 +108,7 @@ class ScopedState:
     ) -> None:
         storage_key = self._resolve_key(key, scope)
 
-        if isinstance(key, StateKey):
+        if isinstance(key, BaseStateKey):
             effective_ttl = ttl if ttl is not None else key.ttl
             payload = key.encode(value) if key.encode is not None else value
         else:
@@ -111,7 +120,7 @@ class ScopedState:
 
     async def delete(
         self,
-        key: StateKey[Any] | str,
+        key: BaseStateKey[Any] | str,
         *,
         scope: StateScope | None = None,
     ) -> None:
@@ -120,7 +129,7 @@ class ScopedState:
 
     async def _load_opt(
         self,
-        key: StateKey[Any] | str,
+        key: BaseStateKey[Any] | str,
         scope: StateScope | None,
     ) -> Option[Any]:
         storage_key = self._resolve_key(key, scope)
@@ -133,17 +142,17 @@ class ScopedState:
         except json.JSONDecodeError as err:
             raise StateError(f"Corrupted JSON stored at key {storage_key!r}.") from err
 
-        if isinstance(key, StateKey) and key.decode is not None:
+        if isinstance(key, BaseStateKey) and key.decode is not None:
             return Some(key.decode(decoded))
 
         return Some(decoded)
 
     def _resolve_key(
         self,
-        key: StateKey[Any] | str,
+        key: BaseStateKey[Any] | str,
         scope_override: StateScope | None,
     ) -> str:
-        if isinstance(key, StateKey):
+        if isinstance(key, BaseStateKey):
             name = key.name
             scope = scope_override or key.scope or self._store.default_scope
         else:
@@ -193,11 +202,14 @@ class ScopedState:
         raise StateError(f"Unsupported StateScope: {scope!r}")
 
 
-def _resolve_default(key: StateKey[Any] | str, explicit_default: Any) -> Any:
+def _resolve_default(key: BaseStateKey[Any] | str, explicit_default: Any) -> Any:
     if explicit_default is not UNSET:
         return explicit_default
 
-    if isinstance(key, StateKey) and key.default is not UNSET:
+    if isinstance(key, (StateKey, DefaultStateKey)) and key.default is not UNSET:
+        if isinstance(key.default, (list, dict, set)):
+            return copy.deepcopy(key.default)
+
         return key.default
 
     return None

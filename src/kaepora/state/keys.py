@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Protocol
 
 __all__ = [
+    "DefaultStateKey",
     "StateKey",
     "StateScope",
     "StateStore",
@@ -29,19 +30,12 @@ class StateScope(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class StateKey[T]:
-    """Typed descriptor co-locating key name, default, scope, TTL, and JSON codecs.
-
-    Enforces static type checks on ScopedState.get and ScopedState.set. Runtime schema
-    validation only runs when you provide a decode callable.
-    """
-
+class BaseStateKey[T]:
     name: str
-    default: T = UNSET
-    scope: StateScope | None = None
-    ttl: int | None = None
-    encode: Callable[[T], Any] | None = None
-    decode: Callable[[Any], T] | None = None
+    scope: StateScope | None = field(default=None, kw_only=True)
+    ttl: int | None = field(default=None, kw_only=True)
+    encode: Callable[[T], Any] | None = field(default=None, kw_only=True)
+    decode: Callable[[Any], T] | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if not self.name:
@@ -49,6 +43,49 @@ class StateKey[T]:
 
         if self.ttl is not None and self.ttl <= 0:
             raise ValueError("StateKey ttl must be a positive integer.")
+
+
+@dataclass(frozen=True, slots=True)
+class StateKey[T](BaseStateKey[T]):
+    """Typed descriptor co-locating key name, default, scope, TTL, and JSON codecs.
+
+    Enforces static type checks on ScopedState.get and ScopedState.set. Runtime schema
+    validation only runs when you provide a decode callable.
+    """
+
+    default: T = field(default=UNSET, kw_only=True)
+
+    @staticmethod
+    def with_default[V](
+        name: str,
+        default: V,
+        *,
+        scope: StateScope | None = None,
+        ttl: int | None = None,
+        encode: Callable[[V], Any] | None = None,
+        decode: Callable[[Any], V] | None = None,
+    ) -> DefaultStateKey[V]:
+        """Build a DefaultStateKey whose ScopedState.get() return type is V, not V | None."""
+        return DefaultStateKey(
+            name,
+            default,
+            scope=scope,
+            ttl=ttl,
+            encode=encode,
+            decode=decode,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class DefaultStateKey[T](BaseStateKey[T]):
+    """Typed state key with a required default value so ScopedState.get() returns T."""
+
+    default: T
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.default is UNSET:
+            raise ValueError("DefaultStateKey requires a default value.")
 
 
 class StateStore(Protocol):

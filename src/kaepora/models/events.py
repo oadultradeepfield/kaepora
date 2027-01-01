@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Self
+from typing import Any, Self, overload
 
 from .._fp import NOTHING, Option, Some, option
 from .entities import Chat, User
@@ -53,7 +53,13 @@ class Command:
     message: Message
     mention: str | None = None
 
-    def arg(self, index: int, default: str | None = None) -> str | None:
+    @overload
+    def arg(self, index: int) -> str | None: ...
+
+    @overload
+    def arg[D](self, index: int, default: D) -> str | D: ...
+
+    def arg(self, index: int, default: Any = None) -> Any:
         if -len(self.args) <= index < len(self.args):
             return self.args[index]
 

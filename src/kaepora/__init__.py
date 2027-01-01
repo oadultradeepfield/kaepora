@@ -29,6 +29,7 @@ from .routing import (
     none_of,
 )
 from .state import (
+    DefaultStateKey,
     KVStateStore,
     MemoryStateStore,
     ScopedState,
@@ -38,7 +39,7 @@ from .state import (
     StateScope,
     StateStore,
 )
-from .testing import TestBot
+from .testing import CallbackAck, SentMessage, TestBot, TurnResult
 from .transport import (
     MemoryTransport,
     RecordedCall,
@@ -54,12 +55,14 @@ __all__ = [
     "Bot",
     "Button",
     "Callback",
+    "CallbackAck",
     "CallbackDataError",
     "CallbackPattern",
     "Chat",
     "Command",
     "ConfigurationError",
     "Context",
+    "DefaultStateKey",
     "InlineKeyboard",
     "KVStateStore",
     "KaeporaError",
@@ -70,6 +73,7 @@ __all__ = [
     "RecordedCall",
     "ResponseHandler",
     "ScopedState",
+    "SentMessage",
     "Session",
     "SessionState",
     "StateError",
@@ -81,6 +85,7 @@ __all__ = [
     "TestBot",
     "Transport",
     "TransportResponse",
+    "TurnResult",
     "Update",
     "User",
     "WebhookResponse",
