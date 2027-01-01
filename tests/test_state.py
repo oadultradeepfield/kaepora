@@ -1,0 +1,175 @@
+from __future__ import annotations
+
+import unittest
+from typing import TypedDict
+
+from telegram_sdk import (
+    Bot,
+    Callback,
+    Command,
+    Context,
+    KVStateStore,
+    MemoryStateStore,
+    MemoryTransport,
+    Message,
+    StateError,
+    StateKey,
+    StateScope,
+    TestBot,
+    and_,
+    has_photo,
+    in_flow,
+    not_,
+)
+
+
+class _DraftTodo(TypedDict):
+    title: str
+    priority: int
+
+
+class _FakeCloudflareKV:
+    def __init__(self) -> None:
+        self.data: dict[str, tuple[str, int | None]] = {}
+
+    async def get(self, key: str) -> str | None:
+        entry = self.data.get(key)
+        return entry[0] if entry is not None else None
+
+    async def put(
+        self,
+        key: str,
+        value: str,
+        *,
+        expirationTtl: int | None = None,
+    ) -> None:
+        self.data[key] = (value, expirationTtl)
+
+    async def delete(self, key: str) -> None:
+        self.data.pop(key, None)
+
+
+class StateAndFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_typed_state_keys_scopes_ttl_and_named_stores(self) -> None:
+        now = 100.0
+        primary_store = MemoryStateStore(clock=lambda: now)
+        fake_kv = _FakeCloudflareKV()
+        prefs_store = KVStateStore(fake_kv, prefix="prefs", scope=StateScope.USER)
+
+        draft_key = StateKey[_DraftTodo]("draft", ttl=60)
+        count_key = StateKey[int]("count", default=0)
+        theme_key = StateKey[str]("theme", default="dark")
+
+        async def on_save(ctx: Context, cmd: Command) -> None:
+            del cmd
+            count = await ctx.state.get(count_key)
+            assert count is not None
+            await ctx.state.set(count_key, count + 1)
+            await ctx.state.set(draft_key, _DraftTodo(title="Ship SDK", priority=1))
+            await ctx.store("prefs").set(theme_key, "light", ttl=120)
+            await ctx.reply(f"count={count + 1}")
+
+        async def on_read(ctx: Context, cmd: Command) -> None:
+            del cmd
+            draft = await ctx.state.get(draft_key)
+            theme = await ctx.store("prefs").get(theme_key)
+            count = await ctx.state.get(count_key)
+            await ctx.reply(f"draft={draft} theme={theme} count={count}")
+
+        bot = Bot().command("/save", on_save).command("/read", on_read)
+
+        runner = TestBot(
+            bot,
+            state=primary_store,
+            stores={"prefs": prefs_store},
+        )
+
+        await runner.send_command("/save", chat_id=1, user_id=10)
+        self.assertEqual(runner.replies[-1]["text"], "count=1")
+        self.assertIn("prefs:user:10:theme", fake_kv.data)
+        self.assertEqual(fake_kv.data["prefs:user:10:theme"], ('"light"', 120))
+
+        await runner.send_command("/read", chat_id=2, user_id=10)
+
+        self.assertEqual(
+            runner.replies[-1]["text"],
+            "draft=None theme=light count=0",
+        )
+
+        now += 61.0
+        await runner.send_command("/read", chat_id=1, user_id=10)
+
+        self.assertEqual(
+            runner.replies[-1]["text"],
+            "draft=None theme=light count=1",
+        )
+
+    async def test_flow_navigation_and_command_escape(self) -> None:
+        async def on_new(ctx: Context, cmd: Command) -> None:
+            del cmd
+            await ctx.flow().goto("title")
+            await ctx.reply("Enter title:")
+
+        async def on_title(ctx: Context, msg: Message) -> None:
+            snap = await ctx.flow().goto("confirm", data={"title": msg.text})
+            await ctx.reply(f"Confirm {snap.data['title']} (prev={snap.previous})")
+
+        async def on_back(ctx: Context, cb: Callback) -> None:
+            del cb
+            snap = await ctx.flow().back()
+            await ctx.edit(f"Back to {snap.current} (prev={snap.previous})")
+
+        async def on_cancel(ctx: Context, cmd: Command) -> None:
+            del cmd
+            await ctx.flow().reset()
+            await ctx.reply("Cancelled")
+
+        bot = (
+            Bot()
+            .command("/new", on_new)
+            .command("/cancel", on_cancel)
+            .callback("flow:back", on_back)
+            .message(on_title, when=and_(in_flow("title"), not_(has_photo)))
+        )
+
+        runner = TestBot(bot)
+
+        await runner.send_command("/new")
+        await runner.send_message("Buy milk")
+        self.assertEqual(runner.replies[-1]["text"], "Confirm Buy milk (prev=title)")
+
+        await runner.click("flow:back")
+        self.assertEqual(runner.edits[-1]["text"], "Back to title (prev=None)")
+
+        await runner.send_command("/cancel")
+        self.assertEqual(runner.replies[-1]["text"], "Cancelled")
+
+        runner.clear_calls()
+        self.assertFalse(await runner.send_message("Ignored text"))
+
+    async def test_missing_state_raises_state_error(self) -> None:
+        async def needs_state(ctx: Context, cmd: Command) -> None:
+            del cmd
+            await ctx.state.get("x")
+
+        bot = Bot().command("/x", needs_state)
+        transport = MemoryTransport()
+
+        with self.assertRaises(StateError):
+            await bot.handle_update(
+                {
+                    "update_id": 1,
+                    "message": {
+                        "message_id": 1,
+                        "chat": {"id": 1, "type": "private"},
+                        "text": "/x",
+                    },
+                },
+                token="t",
+                transport=transport,
+                reraise=True,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
