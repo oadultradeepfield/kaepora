@@ -77,8 +77,6 @@ class Default(WorkerEntrypoint):
 ```python
 from kaepora import (
     Bot,
-    Callback,
-    Command,
     Context,
     Message,
     all_of,
@@ -88,8 +86,7 @@ from kaepora import (
 )
 
 
-async def on_new(ctx: Context, cmd: Command) -> None:
-    del cmd
+async def on_new(ctx: Context) -> None:
     await ctx.session(ttl=300).goto("title")
     await ctx.reply("Enter a title, or send /cancel:")
 
@@ -103,22 +100,19 @@ async def on_title(ctx: Context, message: Message) -> None:
     )
 
 
-async def on_back(ctx: Context, callback: Callback) -> None:
-    del callback
+async def on_back(ctx: Context) -> None:
     session_state = await ctx.session(ttl=300).back()
     await ctx.edit(f"Back to {session_state.step}. Enter a new title:")
 
 
-async def on_save(ctx: Context, callback: Callback) -> None:
-    del callback
+async def on_save(ctx: Context) -> None:
     session_state = await ctx.session().get()
     await ctx.session().clear()
     await ctx.ack("Saved!")
     await ctx.edit(f"Created {escape_html(str(session_state.data.get('title', '')))}.")
 
 
-async def on_cancel(ctx: Context, cmd: Command) -> None:
-    del cmd
+async def on_cancel(ctx: Context) -> None:
     await ctx.session().clear()
     await ctx.reply("Cancelled.")
 

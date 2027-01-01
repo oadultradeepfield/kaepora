@@ -1,5 +1,3 @@
-![kaepora banner](https://raw.githubusercontent.com/oadultradeepfield/kaepora/main/docs/assets/kaepora-banner.png)
-
 # kaepora
 
 [![PyPI](https://img.shields.io/pypi/v/kaepora.svg)](https://pypi.org/project/kaepora/)
@@ -7,6 +5,8 @@
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/oadultradeepfield/kaepora/blob/main/LICENSE)
 
 Hoo hoot! Zero-dependency Telegram Bot SDK for Cloudflare Python Workers.
+
+![kaepora banner](https://raw.githubusercontent.com/oadultradeepfield/kaepora/main/docs/assets/kaepora-banner.png)
 
 Named after Kaepora Gaebora from *Ocarina of Time*, `kaepora` runs Telegram bots on Cloudflare Python Workers with zero third-party runtime dependencies.
 
@@ -40,7 +40,6 @@ from workers import WorkerEntrypoint
 
 from kaepora import (
     Bot,
-    Callback,
     Command,
     Context,
     KVStateStore,
@@ -61,13 +60,11 @@ async def on_start(ctx: Context, cmd: Command) -> None:
     )
 
 
-async def on_repeat(ctx: Context, callback: Callback) -> None:
-    del callback
+async def on_repeat(ctx: Context) -> None:
     await ctx.edit(f"All right then, I will repeat it! {SPEECH}", buttons=BUTTONS)
 
 
-async def on_done(ctx: Context, callback: Callback) -> None:
-    del callback
+async def on_done(ctx: Context) -> None:
     await ctx.ack("Hoo hoot!")
     await ctx.edit("Off you go then.")
 

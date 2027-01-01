@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import unittest
-from typing import Any, assert_type
+from typing import Any, assert_type, cast
 
 from kaepora import (
     Bot,
@@ -9,6 +9,7 @@ from kaepora import (
     Callback,
     CallbackDataError,
     Command,
+    ConfigurationError,
     Context,
     InlineKeyboard,
     Message,
@@ -141,6 +142,29 @@ class RoutingAndContextTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(CallbackDataError):
             Button.callback("Multi-byte", "\U0001f525" * 17)
+
+    async def test_context_only_handlers_and_zero_arg_rejection(self) -> None:
+        async def on_ping(ctx: Context) -> None:
+            await ctx.reply("pong")
+
+        async def on_ok(ctx: Context) -> None:
+            await ctx.edit("done")
+
+        async def on_any(ctx: Context) -> None:
+            await ctx.reply("heard")
+
+        bot = Bot().command("/ping", on_ping).callback("ok", on_ok).message(on_any)
+        runner = TestBot(bot)
+
+        self.assertEqual((await runner.send_command("/ping")).reply.text, "pong")
+        self.assertEqual((await runner.click("ok")).edit.text, "done")
+        self.assertEqual((await runner.send_message("hello")).reply.text, "heard")
+
+        async def bad_handler() -> None:
+            return None
+
+        with self.assertRaises(ConfigurationError):
+            Bot().command("/bad", cast(Any, bad_handler))
 
 
 if __name__ == "__main__":

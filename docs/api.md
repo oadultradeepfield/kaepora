@@ -12,9 +12,9 @@ All registration methods return `self` for chaining:
 
 - `allow_chats(chat_ids)`: Restrict handling to these chat IDs. Merges with runtime `allowed_chats`.
 - `allow_users(user_ids)`: Restrict handling to these user IDs. Merges with runtime `allowed_users`.
-- `command(name, handler, *, description=None)`: Register a handler with signature `async def handler(ctx: Context, cmd: Command)`. Normalizes leading `/` and case. Commands run before message routes.
-- `callback(pattern, handler, *, when=None)`: Register a handler with signature `async def handler(ctx: Context, callback: Callback)`. Evaluates in registration order. Auto-acknowledges the query when `auto_ack` is `True` and the handler does not call `ctx.ack()`.
-- `message(handler, *, when=None)`: Register a handler with signature `async def handler(ctx: Context, message: Message)`. Evaluates in registration order.
+- `command(name, handler, *, description=None)`: Register `async def handler(ctx: Context, cmd: Command)` or `async def handler(ctx: Context)`. Normalizes leading `/` and case. Commands run before message routes.
+- `callback(pattern, handler, *, when=None)`: Register `async def handler(ctx: Context, callback: Callback)` or `async def handler(ctx: Context)`. Evaluates in registration order. Auto-acknowledges the query when `auto_ack` is `True` and the handler does not call `ctx.ack()`.
+- `message(handler, *, when=None)`: Register `async def handler(ctx: Context, message: Message)` or `async def handler(ctx: Context)`. Evaluates in registration order.
 - `on_unauthorized(handler)`: Register `async def handler(ctx: Context)` for updates rejected by `allow_chats` or `allow_users`.
 - `on_error(handler)`: Register `async def handler(ctx: Context, err: Exception)` for uncaught handler exceptions.
 

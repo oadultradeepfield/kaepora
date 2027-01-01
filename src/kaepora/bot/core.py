@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import inspect
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Self
+from typing import Any, Self, cast
 
 from ..context import Context
+from ..errors import ConfigurationError
 from ..models import Callback, Command, Message, ParseMode, Update
 from ..routing import (
     CallbackPattern,
@@ -24,30 +26,31 @@ __all__ = ["Bot"]
 
 logger = logging.getLogger(__name__)
 
-type CommandHandler = Callable[[Context, Command], Awaitable[Any]]
-type CallbackHandler = Callable[[Context, Callback], Awaitable[Any]]
-type MessageHandler = Callable[[Context, Message], Awaitable[Any]]
-type UnauthorizedHandler = Callable[[Context], Awaitable[Any]]
+type ContextHandler = Callable[[Context], Awaitable[Any]]
+type CommandHandler = Callable[[Context, Command], Awaitable[Any]] | ContextHandler
+type CallbackHandler = Callable[[Context, Callback], Awaitable[Any]] | ContextHandler
+type MessageHandler = Callable[[Context, Message], Awaitable[Any]] | ContextHandler
+type UnauthorizedHandler = ContextHandler
 type ErrorHandler = Callable[[Context, Exception], Awaitable[Any]]
 
 
 @dataclass(frozen=True, slots=True)
 class _CommandRoute:
     name: str
-    handler: CommandHandler
+    handler: Callable[[Context, Command], Awaitable[Any]]
     description: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class _CallbackRoute:
     pattern: CallbackPattern
-    handler: CallbackHandler
+    handler: Callable[[Context, Callback], Awaitable[Any]]
     when: Predicate[Callback] | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class _MessageRoute:
-    handler: MessageHandler
+    handler: Callable[[Context, Message], Awaitable[Any]]
     when: Predicate[Message] | None = None
 
 
@@ -112,7 +115,7 @@ class Bot:
 
         self._commands[normalized] = _CommandRoute(
             name=normalized,
-            handler=handler,
+            handler=_adapt_handler(handler),
             description=description,
         )
 
@@ -127,13 +130,15 @@ class Bot:
     ) -> Self:
         """Register an inline button callback handler in first-match order.
 
-        Pattern parameters populate callback.params. When auto_ack is enabled, the router
-        calls ctx.ack() after the handler finishes unless the handler already acknowledged
-        it.
+        Accepts either (ctx, callback) or (ctx). Pattern parameters populate
+        callback.params. When auto_ack is enabled, the router calls ctx.ack() after the
+        handler finishes unless the handler already acknowledged it.
         """
         compiled = CallbackPattern.compile(pattern)
 
-        self._callback_routes.append(_CallbackRoute(pattern=compiled, handler=handler, when=when))
+        self._callback_routes.append(
+            _CallbackRoute(pattern=compiled, handler=_adapt_handler(handler), when=when)
+        )
 
         return self
 
@@ -145,9 +150,10 @@ class Bot:
     ) -> Self:
         """Register a message handler evaluated in registration order.
 
-        The first route whose optional when predicate returns True handles the message.
+        Accepts either (ctx, message) or (ctx). The first route whose optional when
+        predicate returns True handles the message.
         """
-        self._message_routes.append(_MessageRoute(handler=handler, when=when))
+        self._message_routes.append(_MessageRoute(handler=_adapt_handler(handler), when=when))
         return self
 
     def on_unauthorized(self, handler: UnauthorizedHandler) -> Self:
@@ -334,3 +340,28 @@ class Bot:
             return True
 
         return command.mention == self._bot_username
+
+
+def _adapt_handler[E](
+    handler: Callable[[Context, E], Awaitable[Any]] | ContextHandler,
+) -> Callable[[Context, E], Awaitable[Any]]:
+    params = inspect.signature(handler).parameters.values()
+    has_varargs = any(p.kind is inspect.Parameter.VAR_POSITIONAL for p in params)
+    positional = sum(
+        p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        for p in params
+    )
+
+    if not has_varargs and positional == 0:
+        raise ConfigurationError("Handler must accept at least one positional argument (ctx).")
+
+    if has_varargs or positional >= 2:
+        return cast(Callable[[Context, E], Awaitable[Any]], handler)
+
+    ctx_only = cast(ContextHandler, handler)
+
+    async def _wrapped(ctx: Context, event: E) -> Any:
+        del event
+        return await ctx_only(ctx)
+
+    return _wrapped
