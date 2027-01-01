@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import unittest
-from typing import Any
+from typing import Any, assert_type
 
 from kaepora import (
     Bot,
@@ -29,9 +29,11 @@ class RoutingAndContextTests(unittest.IsolatedAsyncioTestCase):
         async def on_start(ctx: Context, cmd: Command) -> None:
             seen_env.append(ctx.env)
             target = cmd.arg(0, "world")
+            assert_type(target, str)
+            assert_type(cmd.arg(0), str | None)
 
             await ctx.reply(
-                f"Hello <b>{escape_html(str(target))}</b>",
+                f"Hello <b>{escape_html(target)}</b>",
                 buttons=[
                     [("Done #42", "todo:done:42")],
                     [Button.link("Docs", "https://example.com")],
@@ -58,15 +60,17 @@ class RoutingAndContextTests(unittest.IsolatedAsyncioTestCase):
 
         runner = TestBot(bot, env={"stage": "dev"})
 
-        handled = await runner.send_command("/start@my_personal_bot <Alice> extra")
-        self.assertTrue(handled)
+        turn = await runner.send_command("/start@my_personal_bot <Alice> extra")
+        self.assertTrue(turn.handled)
         self.assertEqual(seen_env, [{"stage": "dev"}])
-        self.assertEqual(len(runner.replies), 1)
-        self.assertEqual(runner.replies[0]["text"], "Hello <b>&lt;Alice&gt;</b>")
-        self.assertEqual(runner.replies[0]["parse_mode"], ParseMode.HTML)
+        self.assertEqual(len(turn.replies), 1)
+        self.assertEqual(turn.reply.text, "Hello <b>&lt;Alice&gt;</b>")
+        self.assertEqual(turn.reply.parse_mode, ParseMode.HTML)
+        self.assertEqual(turn.reply.button_labels, ("Done #42", "Docs"))
+        self.assertEqual(turn.reply.button_callbacks, ("todo:done:42",))
 
         self.assertEqual(
-            runner.replies[0]["reply_markup"],
+            turn.reply.reply_markup,
             {
                 "inline_keyboard": [
                     [{"text": "Done #42", "callback_data": "todo:done:42"}],
@@ -75,27 +79,27 @@ class RoutingAndContextTests(unittest.IsolatedAsyncioTestCase):
             },
         )
 
-        runner.clear_calls()
-        self.assertTrue(await runner.click("todo:done:42", message_id=77))
-        self.assertEqual(len(runner.edits), 1)
-        self.assertEqual(runner.edits[0]["message_id"], 77)
-        self.assertEqual(runner.edits[0]["text"], "Completed #42")
-        self.assertEqual(len(runner.acks), 1)
-        self.assertEqual(runner.acks[0]["callback_query_id"], "cbq-1")
+        click_turn = await runner.click("todo:done:42", message_id=77)
+        self.assertTrue(click_turn.handled)
+        self.assertEqual(len(click_turn.edits), 1)
+        self.assertEqual(click_turn.edit.message_id, 77)
+        self.assertEqual(click_turn.edit.text, "Completed #42")
+        self.assertEqual(len(click_turn.acks), 1)
+        self.assertEqual(click_turn.ack.callback_query_id, "cbq-1")
 
-        runner.clear_calls()
-        self.assertTrue(await runner.send_message(photo=True, caption="sunset"))
-        self.assertEqual(runner.replies[0]["text"], "Photo caption: sunset")
+        photo_turn = await runner.send_message(photo=True, caption="sunset")
+        self.assertTrue(photo_turn.handled)
+        self.assertEqual(photo_turn.reply.text, "Photo caption: sunset")
 
-        runner.clear_calls()
-        self.assertTrue(await runner.send_message("plain <text>"))
+        text_turn = await runner.send_message("plain <text>")
+        self.assertTrue(text_turn.handled)
 
         self.assertEqual(
-            [c.method for c in runner.calls],
+            [c.method for c in text_turn.calls],
             ["sendChatAction", "sendMessage"],
         )
 
-        self.assertNotIn("parse_mode", runner.replies[0])
+        self.assertIsNone(text_turn.reply.parse_mode)
 
     async def test_explicit_ack_prevents_duplicate_auto_ack(self) -> None:
         async def on_confirm(ctx: Context, cb: Callback) -> None:
@@ -104,10 +108,11 @@ class RoutingAndContextTests(unittest.IsolatedAsyncioTestCase):
         bot = Bot().callback("confirm:{*rest}", on_confirm)
         runner = TestBot(bot)
 
-        self.assertTrue(await runner.click("confirm:order:99:express"))
-        self.assertEqual(len(runner.acks), 1)
-        self.assertEqual(runner.acks[0]["text"], "Confirmed order:99:express")
-        self.assertTrue(runner.acks[0]["show_alert"])
+        turn = await runner.click("confirm:order:99:express")
+        self.assertTrue(turn.handled)
+        self.assertEqual(len(turn.acks), 1)
+        self.assertEqual(turn.ack.text, "Confirmed order:99:express")
+        self.assertTrue(turn.ack.alert)
 
     async def test_mention_for_other_bot_is_not_dispatched_as_command(self) -> None:
         fallback_seen: list[str] = []

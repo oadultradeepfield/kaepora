@@ -1,20 +1,128 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
 from .bot import Bot
 from .state import MemoryStateStore, StateStore
 from .transport import MemoryTransport, RecordedCall
 
-__all__ = ["TestBot"]
+__all__ = [
+    "CallbackAck",
+    "SentMessage",
+    "TestBot",
+    "TurnResult",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class SentMessage:
+    chat_id: int
+    text: str
+    parse_mode: str | None = None
+    message_id: int | None = None
+    reply_to_message_id: int | None = None
+    disable_notification: bool = False
+    reply_markup: Mapping[str, Any] | None = None
+    raw: dict[str, Any] = field(default_factory=dict, repr=False)
+
+    @property
+    def button_labels(self) -> tuple[str, ...]:
+        return tuple(str(button["text"]) for button in _iter_inline_buttons(self.reply_markup))
+
+    @property
+    def button_callbacks(self) -> tuple[str, ...]:
+        return tuple(
+            str(button["callback_data"])
+            for button in _iter_inline_buttons(self.reply_markup)
+            if "callback_data" in button
+        )
+
+    @classmethod
+    def from_payload(cls, payload: Mapping[str, Any]) -> SentMessage:
+        raw_markup = payload.get("reply_markup")
+        markup = raw_markup if isinstance(raw_markup, Mapping) else None
+
+        return cls(
+            chat_id=int(payload.get("chat_id", 0)),
+            text=str(payload.get("text", "")),
+            parse_mode=payload.get("parse_mode"),
+            message_id=payload.get("message_id"),
+            reply_to_message_id=payload.get("reply_to_message_id"),
+            disable_notification=bool(payload.get("disable_notification", False)),
+            reply_markup=markup,
+            raw=dict(payload),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class CallbackAck:
+    callback_query_id: str
+    text: str | None = None
+    alert: bool = False
+    cache_time: int | None = None
+    raw: dict[str, Any] = field(default_factory=dict, repr=False)
+
+    @classmethod
+    def from_payload(cls, payload: Mapping[str, Any]) -> CallbackAck:
+        return cls(
+            callback_query_id=str(payload.get("callback_query_id", "")),
+            text=payload.get("text"),
+            alert=bool(payload.get("show_alert", False)),
+            cache_time=payload.get("cache_time"),
+            raw=dict(payload),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class TurnResult:
+    """API calls captured during one TestBot interaction turn."""
+
+    handled: bool
+    calls: tuple[RecordedCall, ...]
+    replies: tuple[SentMessage, ...]
+    edits: tuple[SentMessage, ...]
+    acks: tuple[CallbackAck, ...]
+
+    def __bool__(self) -> bool:
+        return self.handled
+
+    @property
+    def reply(self) -> SentMessage:
+        """Return the last sendMessage from this turn, or raise AssertionError if none was sent."""
+        if not self.replies:
+            raise AssertionError("Expected a sendMessage call in this turn, but none was sent.")
+
+        return self.replies[-1]
+
+    @property
+    def edit(self) -> SentMessage:
+        """Return the last editMessageText from this turn, or raise AssertionError if none ran."""
+        if not self.edits:
+            raise AssertionError(
+                "Expected an editMessageText call in this turn, but none was sent."
+            )
+
+        return self.edits[-1]
+
+    @property
+    def ack(self) -> CallbackAck:
+        """Return the last answerCallbackQuery from this turn, or raise AssertionError."""
+        if not self.acks:
+            raise AssertionError(
+                "Expected an answerCallbackQuery call in this turn, but none was sent."
+            )
+
+        return self.acks[-1]
 
 
 class TestBot:
     """In-memory runner backed by MemoryTransport and MemoryStateStore.
 
     Defaults to reraise=True so handler exceptions surface directly in tests unless you
-    pass reraise=False or register an on_error handler.
+    pass reraise=False or register an on_error handler. Each send_* or click() call
+    returns a TurnResult containing only the Telegram API calls made during that turn.
     """
 
     def __init__(
@@ -36,11 +144,8 @@ class TestBot:
         self.state = state if state is not None else MemoryStateStore()
         self.stores = dict(stores) if stores is not None else {}
         self.env = env
-
         self.allowed_chats = frozenset(allowed_chats) if allowed_chats is not None else None
-
         self.allowed_users = frozenset(allowed_users) if allowed_users is not None else None
-
         self.reraise = reraise
         self._update_seq = 1
         self._message_seq = 100
@@ -50,16 +155,24 @@ class TestBot:
         return self.transport.calls
 
     @property
-    def replies(self) -> list[dict[str, Any]]:
-        return [c.payload for c in self.calls if c.method == "sendMessage"]
+    def replies(self) -> list[SentMessage]:
+        return [
+            SentMessage.from_payload(c.payload) for c in self.calls if c.method == "sendMessage"
+        ]
 
     @property
-    def edits(self) -> list[dict[str, Any]]:
-        return [c.payload for c in self.calls if c.method == "editMessageText"]
+    def edits(self) -> list[SentMessage]:
+        return [
+            SentMessage.from_payload(c.payload) for c in self.calls if c.method == "editMessageText"
+        ]
 
     @property
-    def acks(self) -> list[dict[str, Any]]:
-        return [c.payload for c in self.calls if c.method == "answerCallbackQuery"]
+    def acks(self) -> list[CallbackAck]:
+        return [
+            CallbackAck.from_payload(c.payload)
+            for c in self.calls
+            if c.method == "answerCallbackQuery"
+        ]
 
     def clear_calls(self) -> None:
         self.transport.clear()
@@ -73,7 +186,7 @@ class TestBot:
         chat_type: str = "private",
         first_name: str = "Test",
         username: str | None = "tester",
-    ) -> bool:
+    ) -> TurnResult:
         command_text = text if text.startswith("/") else f"/{text}"
 
         return await self.send_message(
@@ -98,7 +211,7 @@ class TestBot:
         document: bool = False,
         voice: bool = False,
         caption: str | None = None,
-    ) -> bool:
+    ) -> TurnResult:
         message: dict[str, Any] = {
             "message_id": self._next_message_id(),
             "chat": {"id": chat_id, "type": chat_type},
@@ -138,7 +251,7 @@ class TestBot:
         chat_type: str = "private",
         first_name: str = "Test",
         username: str | None = "tester",
-    ) -> bool:
+    ) -> TurnResult:
         update = {
             "callback_query": {
                 "id": callback_id,
@@ -159,10 +272,11 @@ class TestBot:
 
         return await self.send_update(update)
 
-    async def send_update(self, raw_update: Mapping[str, Any]) -> bool:
+    async def send_update(self, raw_update: Mapping[str, Any]) -> TurnResult:
         update = {"update_id": self._next_update_id(), **raw_update}
+        start_index = len(self.transport.calls)
 
-        return await self.bot.handle_update(
+        handled = await self.bot.handle_update(
             update,
             token=self.token,
             transport=self.transport,
@@ -174,6 +288,26 @@ class TestBot:
             reraise=self.reraise,
         )
 
+        turn_calls = tuple(self.transport.calls[start_index:])
+
+        return TurnResult(
+            handled=handled,
+            calls=turn_calls,
+            replies=tuple(
+                SentMessage.from_payload(c.payload) for c in turn_calls if c.method == "sendMessage"
+            ),
+            edits=tuple(
+                SentMessage.from_payload(c.payload)
+                for c in turn_calls
+                if c.method == "editMessageText"
+            ),
+            acks=tuple(
+                CallbackAck.from_payload(c.payload)
+                for c in turn_calls
+                if c.method == "answerCallbackQuery"
+            ),
+        )
+
     def _next_update_id(self) -> int:
         current = self._update_seq
         self._update_seq += 1
@@ -183,3 +317,24 @@ class TestBot:
         current = self._message_seq
         self._message_seq += 1
         return current
+
+
+def _iter_inline_buttons(reply_markup: Mapping[str, Any] | None) -> list[Mapping[str, Any]]:
+    if reply_markup is None:
+        return []
+
+    rows = reply_markup.get("inline_keyboard")
+    if not isinstance(rows, list):
+        return []
+
+    buttons: list[Mapping[str, Any]] = []
+
+    for row in rows:
+        if not isinstance(row, list):
+            continue
+
+        for item in row:
+            if isinstance(item, Mapping):
+                buttons.append(item)
+
+    return buttons

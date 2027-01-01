@@ -13,6 +13,7 @@ from kaepora import (
     Callback,
     Command,
     Context,
+    DefaultStateKey,
     KVStateStore,
     Message,
     StateKey,
@@ -203,11 +204,11 @@ class PyodideRuntimeInteropTests(unittest.IsolatedAsyncioTestCase):
 
 class EndToEndWorkerScenarioTests(unittest.IsolatedAsyncioTestCase):
     async def test_full_todo_worker_lifecycle_over_http_kv_and_pyfetch(self) -> None:
-        todos_key = StateKey[list[_TodoItem]]("todos", default=[])
-        default_prio_key = StateKey[str]("default_prio", default="normal", scope=StateScope.USER)
+        todos_key = DefaultStateKey[list[_TodoItem]]("todos", [])
+        default_prio_key = StateKey.with_default("default_prio", "normal", scope=StateScope.USER)
 
         async def on_set_prio(ctx: Context, cmd: Command) -> None:
-            prio = (cmd.arg(0, "normal") or "normal").lower()
+            prio = cmd.arg(0, "normal").lower()
             await ctx.store("prefs").set(default_prio_key, prio)
             await ctx.reply(f"Default priority set to <b>{escape_html(prio)}</b>")
 
@@ -217,7 +218,7 @@ class EndToEndWorkerScenarioTests(unittest.IsolatedAsyncioTestCase):
             await ctx.reply("Send the todo title:")
 
         async def on_title(ctx: Context, message: Message) -> None:
-            default_prio = await ctx.store("prefs").get(default_prio_key) or "normal"
+            default_prio = await ctx.store("prefs").get(default_prio_key)
 
             await ctx.session(ttl=300).goto(
                 "confirm",
@@ -237,7 +238,7 @@ class EndToEndWorkerScenarioTests(unittest.IsolatedAsyncioTestCase):
         async def on_save(ctx: Context, callback: Callback) -> None:
             del callback
             session_state = await ctx.session(ttl=300).get()
-            items = await ctx.state.get(todos_key) or []
+            items = await ctx.state.get(todos_key)
             next_id = len(items) + 1
 
             new_item: _TodoItem = {
@@ -254,7 +255,7 @@ class EndToEndWorkerScenarioTests(unittest.IsolatedAsyncioTestCase):
 
         async def on_list(ctx: Context, cmd: Command) -> None:
             del cmd
-            items = await ctx.state.get(todos_key) or []
+            items = await ctx.state.get(todos_key)
             if not items:
                 await ctx.reply("No todos.")
                 return
@@ -265,7 +266,7 @@ class EndToEndWorkerScenarioTests(unittest.IsolatedAsyncioTestCase):
 
         async def on_done(ctx: Context, cb: Callback) -> None:
             target_id = int(cb.params["id"])
-            items = await ctx.state.get(todos_key) or []
+            items = await ctx.state.get(todos_key)
             remaining = [i for i in items if i["id"] != target_id]
             await ctx.state.set(todos_key, remaining)
             await ctx.edit(f"Completed #{target_id}. Remaining: {len(remaining)}")

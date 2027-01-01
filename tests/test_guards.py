@@ -49,9 +49,10 @@ class GuardsAndErrorHandlingTests(unittest.IsolatedAsyncioTestCase):
         bot = Bot().command("/boom", boom).on_error(handle_error)
         runner = TestBot(bot)
 
-        self.assertFalse(await runner.send_command("/boom"))
+        turn = await runner.send_command("/boom")
+        self.assertFalse(turn.handled)
         self.assertEqual(errors, ["kaboom"])
-        self.assertEqual(runner.replies[0]["text"], "Something went wrong")
+        self.assertEqual(turn.reply.text, "Something went wrong")
 
     def test_parse_id_list_validation(self) -> None:
         self.assertEqual(parse_id_list(" 12, -100456 , "), frozenset({12, -100456}))

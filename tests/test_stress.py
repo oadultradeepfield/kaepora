@@ -93,15 +93,14 @@ class _FakeKV:
 
 class ConcurrencyStressTests(unittest.IsolatedAsyncioTestCase):
     async def test_concurrent_multi_chat_storm_preserves_state_isolation(self) -> None:
-        counter_key = StateKey[int]("hits", default=0, scope=StateScope.CHAT)
+        counter_key = StateKey.with_default("hits", 0, scope=StateScope.CHAT)
         error_chats: list[int | None] = []
         unauth_chats: list[int | None] = []
 
         async def on_step(ctx: Context, cmd: Command) -> None:
-            step_name = cmd.arg(0) or "init"
+            step_name = cmd.arg(0, "init")
             await ctx.session().goto(step_name, data={"owner": ctx.chat_id})
             hits = await ctx.state.get(counter_key)
-            assert hits is not None
             await ctx.state.set(counter_key, hits + 1)
             await ctx.reply(f"chat={ctx.chat_id}:step={step_name}:hits={hits + 1}")
 
@@ -277,17 +276,17 @@ class RoutingEdgeTests(unittest.IsolatedAsyncioTestCase):
         )
 
         runner = TestBot(bot)
-        await runner.send_message(document=True)
-        self.assertEqual(runner.replies[-1]["text"], "doc")
+        doc_turn = await runner.send_message(document=True)
+        self.assertEqual(doc_turn.reply.text, "doc")
         self.assertEqual(calls, ["first_false"])
 
         calls.clear()
-        await runner.send_message(voice=True)
-        self.assertEqual(runner.replies[-1]["text"], "voice")
+        voice_turn = await runner.send_message(voice=True)
+        self.assertEqual(voice_turn.reply.text, "voice")
 
         calls.clear()
-        await runner.send_message("hi", chat_type="supergroup")
-        self.assertEqual(runner.replies[-1]["text"], "group")
+        group_turn = await runner.send_message("hi", chat_type="supergroup")
+        self.assertEqual(group_turn.reply.text, "group")
         self.assertEqual(calls, ["first_false", "first_true"])
 
         # Verify none_of short-circuits across multiple predicates
@@ -420,15 +419,18 @@ class ContextTransportAndWorkerEdgeTests(unittest.IsolatedAsyncioTestCase):
                 ctx.store("missing")
 
         runner = TestBot(Bot().command("/go", on_cmd))
-        await runner.send_command("/go")
+        turn = await runner.send_command("/go")
 
-        self.assertEqual(runner.replies[0]["reply_to_message_id"], 5)
-        self.assertTrue(runner.replies[0]["disable_notification"])
-        self.assertTrue(runner.replies[0]["disable_web_page_preview"])
-        self.assertEqual(runner.edits[0]["message_id"], 5)
+        self.assertEqual(turn.reply.reply_to_message_id, 5)
+        self.assertTrue(turn.reply.disable_notification)
+        self.assertTrue(turn.reply.raw["disable_web_page_preview"])
+        self.assertEqual(turn.edit.message_id, 5)
 
-        delete_calls = [c for c in runner.calls if c.method == "deleteMessage"]
+        delete_calls = [c for c in turn.calls if c.method == "deleteMessage"]
         self.assertEqual(len(delete_calls), 2)
+
+        with self.assertRaises(AssertionError):
+            _ = turn.ack
 
         async def on_inline(ctx: Context, cb: Callback) -> None:
             del cb

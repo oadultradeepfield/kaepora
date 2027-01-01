@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import unittest
-from typing import TypedDict
+from typing import TypedDict, assert_type
 
 from kaepora import (
     Bot,
     Callback,
     Command,
     Context,
+    DefaultStateKey,
     KVStateStore,
     MemoryStateStore,
     MemoryTransport,
@@ -57,13 +58,21 @@ class StateAndSessionTests(unittest.IsolatedAsyncioTestCase):
         prefs_store = KVStateStore(fake_kv, prefix="prefs", scope=StateScope.USER)
 
         draft_key = StateKey[_DraftTodo]("draft", ttl=60)
-        count_key = StateKey[int]("count", default=0)
-        theme_key = StateKey[str]("theme", default="dark")
+        count_key = StateKey.with_default("count", 0)
+        theme_key = StateKey.with_default("theme", "dark")
+        nested_key = DefaultStateKey[dict[str, list[str]]]("nested", {"a": []})
+
+        assert_type(count_key, DefaultStateKey[int])
+        assert_type(theme_key, DefaultStateKey[str])
 
         async def on_save(ctx: Context, cmd: Command) -> None:
             del cmd
             count = await ctx.state.get(count_key)
-            assert count is not None
+            assert_type(count, int)
+            nested = await ctx.state.get(nested_key)
+            nested["a"].append("mutated")
+            fresh_nested = await ctx.state.get(nested_key)
+            self.assertEqual(fresh_nested, {"a": []})
             await ctx.state.set(count_key, count + 1)
             await ctx.state.set(draft_key, _DraftTodo(title="Ship SDK", priority=1))
             await ctx.store("prefs").set(theme_key, "light", ttl=120)
@@ -84,25 +93,17 @@ class StateAndSessionTests(unittest.IsolatedAsyncioTestCase):
             stores={"prefs": prefs_store},
         )
 
-        await runner.send_command("/save", chat_id=1, user_id=10)
-        self.assertEqual(runner.replies[-1]["text"], "count=1")
+        save_turn = await runner.send_command("/save", chat_id=1, user_id=10)
+        self.assertEqual(save_turn.reply.text, "count=1")
         self.assertIn("prefs:user:10:theme", fake_kv.data)
         self.assertEqual(fake_kv.data["prefs:user:10:theme"], ('"light"', 120))
 
-        await runner.send_command("/read", chat_id=2, user_id=10)
-
-        self.assertEqual(
-            runner.replies[-1]["text"],
-            "draft=None theme=light count=0",
-        )
+        chat2_turn = await runner.send_command("/read", chat_id=2, user_id=10)
+        self.assertEqual(chat2_turn.reply.text, "draft=None theme=light count=0")
 
         now += 61.0
-        await runner.send_command("/read", chat_id=1, user_id=10)
-
-        self.assertEqual(
-            runner.replies[-1]["text"],
-            "draft=None theme=light count=1",
-        )
+        expired_turn = await runner.send_command("/read", chat_id=1, user_id=10)
+        self.assertEqual(expired_turn.reply.text, "draft=None theme=light count=1")
 
     async def test_session_navigation_and_command_escape(self) -> None:
         async def on_new(ctx: Context, cmd: Command) -> None:
@@ -137,17 +138,18 @@ class StateAndSessionTests(unittest.IsolatedAsyncioTestCase):
         runner = TestBot(bot)
 
         await runner.send_command("/new")
-        await runner.send_message("Buy milk")
-        self.assertEqual(runner.replies[-1]["text"], "Confirm Buy milk (prev=title)")
+        title_turn = await runner.send_message("Buy milk")
+        self.assertEqual(title_turn.reply.text, "Confirm Buy milk (prev=title)")
 
-        await runner.click("session:back")
-        self.assertEqual(runner.edits[-1]["text"], "Back to title (prev=None)")
+        back_turn = await runner.click("session:back")
+        self.assertEqual(back_turn.edit.text, "Back to title (prev=None)")
 
-        await runner.send_command("/cancel")
-        self.assertEqual(runner.replies[-1]["text"], "Cancelled")
+        cancel_turn = await runner.send_command("/cancel")
+        self.assertEqual(cancel_turn.reply.text, "Cancelled")
 
-        runner.clear_calls()
-        self.assertFalse(await runner.send_message("Ignored text"))
+        ignored_turn = await runner.send_message("Ignored text")
+        self.assertFalse(ignored_turn.handled)
+        self.assertEqual(ignored_turn.replies, ())
 
     async def test_missing_state_raises_state_error(self) -> None:
         async def needs_state(ctx: Context, cmd: Command) -> None:
