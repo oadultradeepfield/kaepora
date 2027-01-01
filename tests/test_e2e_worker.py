@@ -207,7 +207,7 @@ class EndToEndWorkerScenarioTests(unittest.IsolatedAsyncioTestCase):
         default_prio_key = StateKey[str]("default_prio", default="normal", scope=StateScope.USER)
 
         async def on_set_prio(ctx: Context, cmd: Command) -> None:
-            prio = cmd.arg_opt(0).map(str.lower).unwrap_or("normal")
+            prio = (cmd.arg(0, "normal") or "normal").lower()
             await ctx.store("prefs").set(default_prio_key, prio)
             await ctx.reply(f"Default priority set to <b>{escape_html(prio)}</b>")
 
@@ -217,7 +217,7 @@ class EndToEndWorkerScenarioTests(unittest.IsolatedAsyncioTestCase):
             await ctx.reply("Send the todo title:")
 
         async def on_title(ctx: Context, message: Message) -> None:
-            default_prio = (await ctx.store("prefs").get_opt(default_prio_key)).unwrap_or("normal")
+            default_prio = await ctx.store("prefs").get(default_prio_key) or "normal"
 
             await ctx.session(ttl=300).goto(
                 "confirm",
@@ -237,7 +237,7 @@ class EndToEndWorkerScenarioTests(unittest.IsolatedAsyncioTestCase):
         async def on_save(ctx: Context, callback: Callback) -> None:
             del callback
             session_state = await ctx.session(ttl=300).get()
-            items = (await ctx.state.get_opt(todos_key)).unwrap_or([])
+            items = await ctx.state.get(todos_key) or []
             next_id = len(items) + 1
 
             new_item: _TodoItem = {
@@ -254,7 +254,7 @@ class EndToEndWorkerScenarioTests(unittest.IsolatedAsyncioTestCase):
 
         async def on_list(ctx: Context, cmd: Command) -> None:
             del cmd
-            items = (await ctx.state.get_opt(todos_key)).unwrap_or([])
+            items = await ctx.state.get(todos_key) or []
             if not items:
                 await ctx.reply("No todos.")
                 return
@@ -265,7 +265,7 @@ class EndToEndWorkerScenarioTests(unittest.IsolatedAsyncioTestCase):
 
         async def on_done(ctx: Context, cb: Callback) -> None:
             target_id = int(cb.params["id"])
-            items = (await ctx.state.get_opt(todos_key)).unwrap_or([])
+            items = await ctx.state.get(todos_key) or []
             remaining = [i for i in items if i["id"] != target_id]
             await ctx.state.set(todos_key, remaining)
             await ctx.edit(f"Completed #{target_id}. Remaining: {len(remaining)}")

@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Never
 
-from ..errors import UnwrapError
+from ..errors import KaeporaError
 
 if TYPE_CHECKING:
     from .result import Err, Ok
@@ -14,8 +14,13 @@ __all__ = [
     "Nothing",
     "Option",
     "Some",
+    "UnwrapError",
     "option",
 ]
+
+
+class UnwrapError(KaeporaError):
+    pass
 
 
 @dataclass(frozen=True, slots=True)

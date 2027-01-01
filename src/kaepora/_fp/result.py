@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Never
 
-from ..errors import UnwrapError
+from .option import UnwrapError
 
 if TYPE_CHECKING:
     from .option import Nothing, Some

@@ -4,8 +4,8 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from .._fp import Err, Ok, Result, unwrap_or_raise
 from ..errors import ConfigurationError, TelegramAPIError
-from ..fp import Err, Ok, Result, unwrap_or_raise
 from .base import Transport, TransportResponse
 
 __all__ = ["DEFAULT_API_BASE_URL", "TelegramAPI"]
@@ -16,8 +16,7 @@ DEFAULT_API_BASE_URL = "https://api.telegram.org"
 class TelegramAPI:
     """Telegram Bot API JSON client.
 
-    Strips None fields before sending. Use call() to raise TelegramAPIError on failure,
-    or call_result() to inspect errors as Result without raising.
+    Strips None fields before sending and raises TelegramAPIError on HTTP or API errors.
     """
 
     def __init__(
@@ -43,19 +42,10 @@ class TelegramAPI:
         method: str,
         payload: Mapping[str, Any] | None = None,
     ) -> Any:
-        return unwrap_or_raise(await self.call_result(method, payload))
-
-    async def call_result(
-        self,
-        method: str,
-        payload: Mapping[str, Any] | None = None,
-    ) -> Result[Any, TelegramAPIError]:
         url = f"{self._base_url}/bot{self._token}/{method}"
-
         body_payload = {key: value for key, value in (payload or {}).items() if value is not None}
-
         response = await self._transport.post_json(url, body_payload)
-        return _parse_api_response(method, response)
+        return unwrap_or_raise(_parse_api_response(method, response))
 
 
 def _parse_api_response(

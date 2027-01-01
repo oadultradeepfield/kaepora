@@ -3,8 +3,8 @@ from __future__ import annotations
 import json
 from typing import Any, overload
 
+from .._fp import NOTHING, Option, Some, option, unwrap_or_raise
 from ..errors import StateError
-from ..fp import NOTHING, Option, Some, option, unwrap_or_raise
 from .keys import UNSET, StateKey, StateScope, StateStore
 
 __all__ = ["ScopedState"]
@@ -68,39 +68,6 @@ class ScopedState:
         """
         found = await self._load_opt(key, scope)
         return found.unwrap_or_else(lambda: _resolve_default(key, default))
-
-    @overload
-    async def get_opt[T](
-        self,
-        key: StateKey[T],
-        *,
-        scope: StateScope | None = None,
-    ) -> Option[T]: ...
-
-    @overload
-    async def get_opt(
-        self,
-        key: str,
-        *,
-        scope: StateScope | None = None,
-    ) -> Option[Any]: ...
-
-    async def get_opt(
-        self,
-        key: StateKey[Any] | str,
-        *,
-        scope: StateScope | None = None,
-    ) -> Option[Any]:
-        """Return Some(value) if stored or if StateKey defines a default, else NOTHING."""
-        found = await self._load_opt(key, scope)
-
-        if found.is_some():
-            return found
-
-        if isinstance(key, StateKey) and key.default is not UNSET:
-            return Some(key.default)
-
-        return NOTHING
 
     @overload
     async def set[T](

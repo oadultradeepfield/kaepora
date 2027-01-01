@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Self
 
-from ..fp import NOTHING, Option, Some, option
+from .._fp import NOTHING, Option, Some, option
 from .entities import Chat, User
 
 __all__ = ["Callback", "Command", "Message", "Update"]
@@ -53,14 +53,11 @@ class Command:
     message: Message
     mention: str | None = None
 
-    def arg_opt(self, index: int) -> Option[str]:
-        if -len(self.args) <= index < len(self.args):
-            return Some(self.args[index])
-
-        return NOTHING
-
     def arg(self, index: int, default: str | None = None) -> str | None:
-        return self.arg_opt(index).unwrap_or(default)
+        if -len(self.args) <= index < len(self.args):
+            return self.args[index]
+
+        return default
 
 
 @dataclass(frozen=True, slots=True)

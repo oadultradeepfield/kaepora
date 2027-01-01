@@ -3,8 +3,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from ._fp import option, unwrap_or_raise
 from .errors import KaeporaError, StateError
-from .fp import Option, option, unwrap_or_raise
 from .keyboard import KeyboardInput, normalize_reply_markup
 from .models import Chat, ParseMode, Update, User
 from .state import ScopedState, Session, StateScope, StateStore
@@ -85,17 +85,10 @@ class Context:
         return self._acked
 
     @property
-    def state_opt(self) -> Option[ScopedState]:
-        return option(self._state)
-
-    @property
     def state(self) -> ScopedState:
-        """Return the primary scoped state store, or raise StateError if unconfigured.
-
-        Use state_opt when state storage is optional.
-        """
+        """Return the primary scoped state store, or raise StateError if unconfigured."""
         return unwrap_or_raise(
-            self.state_opt.ok_or_else(
+            option(self._state).ok_or_else(
                 lambda: StateError(
                     "No primary state store configured. Pass state=... when handling "
                     "updates to use ctx.state."
@@ -103,16 +96,10 @@ class Context:
             )
         )
 
-    def store_opt(self, name: str) -> Option[ScopedState]:
-        return option(self._stores.get(name))
-
     def store(self, name: str) -> ScopedState:
-        """Return a named scoped store, or raise StateError if it is not registered.
-
-        Use store_opt when the store is optional.
-        """
+        """Return a named scoped store, or raise StateError if it is not registered."""
         return unwrap_or_raise(
-            self.store_opt(name).ok_or_else(
+            option(self._stores.get(name)).ok_or_else(
                 lambda: StateError(
                     f"Named store {name!r} is not configured. Register it via stores={{...}}."
                 )

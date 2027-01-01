@@ -7,8 +7,8 @@ from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from .._fp import NOTHING, Err, Ok, Option, Result, option
 from ..errors import ConfigurationError
-from ..fp import NOTHING, Err, Ok, Option, Result, option
 
 __all__ = [
     "TELEGRAM_SECRET_HEADER",

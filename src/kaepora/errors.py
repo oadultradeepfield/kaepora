@@ -6,7 +6,6 @@ __all__ = [
     "KaeporaError",
     "StateError",
     "TelegramAPIError",
-    "UnwrapError",
 ]
 
 
@@ -23,10 +22,6 @@ class CallbackDataError(KaeporaError):
 
 
 class StateError(KaeporaError):
-    pass
-
-
-class UnwrapError(KaeporaError):
     pass
 
 

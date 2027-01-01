@@ -2,22 +2,14 @@ from __future__ import annotations
 
 import unittest
 
-from kaepora import (
+from kaepora._fp import (
     NOTHING,
-    Bot,
-    Command,
-    Context,
     Err,
-    MemoryTransport,
     Nothing,
     Ok,
     Option,
     Result,
     Some,
-    StateKey,
-    TelegramAPI,
-    TelegramAPIError,
-    TestBot,
     UnwrapError,
     option,
     unwrap_or_raise,
@@ -146,45 +138,6 @@ class ResultTests(unittest.IsolatedAsyncioTestCase):
         skipped = await err_res.map_async(to_str)
         skipped_chain = await skipped.and_then_async(check_non_empty)
         self.assertEqual(skipped_chain, Err("nope"))
-
-
-class SdkErgonomicsTests(unittest.IsolatedAsyncioTestCase):
-    async def test_command_state_context_and_api_option_result_helpers(self) -> None:
-        tag_key = StateKey[str]("tag")
-        default_key = StateKey[int]("limit", default=5)
-
-        async def on_tag(ctx: Context, cmd: Command) -> None:
-            arg_val = cmd.arg_opt(0).map(str.lower).unwrap_or("none")
-            await ctx.state.set(tag_key, arg_val)
-
-            stored = (await ctx.state.get_opt(tag_key)).map(str.upper).unwrap_or("NONE")
-            limit = (await ctx.state.get_opt(default_key)).unwrap_or(0)
-            has_primary = ctx.state_opt.is_some()
-            has_missing_store = ctx.store_opt("missing").is_some()
-
-            await ctx.reply(f"{stored}:{limit}:{has_primary}:{has_missing_store}")
-
-        runner = TestBot(Bot().command("/tag", on_tag))
-        await runner.send_command("/tag Hello")
-        self.assertEqual(runner.replies[-1]["text"], "HELLO:5:True:False")
-
-        await runner.send_command("/tag")
-        self.assertEqual(runner.replies[-1]["text"], "NONE:5:True:False")
-
-        failing_transport = MemoryTransport(
-            responder=lambda method, payload: {
-                "_status": 403,
-                "ok": False,
-                "error_code": 403,
-                "description": "Forbidden: bot was blocked",
-            }
-        )
-
-        api = TelegramAPI("tok", failing_transport)
-        res = await api.call_result("sendMessage", {"chat_id": 1, "text": "hi"})
-        self.assertTrue(res.is_err())
-        self.assertIsInstance(res.unwrap_err(), TelegramAPIError)
-        self.assertEqual(res.unwrap_err().error_code, 403)
 
 
 if __name__ == "__main__":
