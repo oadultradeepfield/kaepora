@@ -11,6 +11,11 @@ license = "MIT"
 requires-python = ">=3.12"
 dependencies = []
 
+[project.urls]
+Homepage = "https://github.com/oadultradeepfield/kaepora"
+Repository = "https://github.com/oadultradeepfield/kaepora"
+Documentation = "https://github.com/oadultradeepfield/kaepora/tree/main/docs"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/kaepora"]
 
