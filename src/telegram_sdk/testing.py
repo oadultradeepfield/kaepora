@@ -11,6 +11,12 @@ __all__ = ["TestBot"]
 
 
 class TestBot:
+    """In-memory runner backed by MemoryTransport and MemoryStateStore.
+
+    Defaults to reraise=True so handler exceptions surface directly in tests unless you
+    pass reraise=False or register an on_error handler.
+    """
+
     def __init__(
         self,
         bot: Bot,

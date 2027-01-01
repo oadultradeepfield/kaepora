@@ -44,7 +44,9 @@ async def handle_webhook_http(
 ) -> Any:
     """Verify POST, X-Telegram-Bot-Api-Secret-Token, and JSON before dispatch.
 
-    Return 405, 401, 400, or 200.
+    Return HTTP 405 for non-POST requests, 401 when X-Telegram-Bot-Api-Secret-Token
+    fails constant-time comparison, 400 for invalid JSON or non-object payloads, and 200
+    after dispatch. Raise ConfigurationError if background is True without wait_until.
     """
     make_response = response_factory or _default_response
 
@@ -148,6 +150,8 @@ def _get_header(request: Any, name: str) -> Option[str]:
 
 
 def _import_attr(module_name: str, attr_name: str) -> Option[Any]:
+    # Dynamic import avoids missing-import errors outside Pyodide and avoids shadowing
+    # Cloudflare's top-level workers module with telegram_sdk.bot.workers.
     try:
         module = importlib.import_module(module_name)
     except ImportError:

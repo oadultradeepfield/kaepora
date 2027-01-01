@@ -11,6 +11,13 @@ __all__ = ["ScopedState"]
 
 
 class ScopedState:
+    """JSON-serialized, scope-aware view over a StateStore bound to one update.
+
+    Scope resolution prefers an explicit scope argument, then StateKey.scope, then the
+    store's default_scope. Raise StateError when a required chat_id or user_id is missing
+    or when stored JSON cannot be parsed.
+    """
+
     def __init__(
         self,
         store: StateStore,
@@ -55,6 +62,10 @@ class ScopedState:
         *,
         scope: StateScope | None = None,
     ) -> Any:
+        """Read and JSON-decode a key. Preserve falsy stored values such as 0 or False.
+
+        Fall back to explicit default, then StateKey.default, then None when absent.
+        """
         found = await self._load_opt(key, scope)
         return found.unwrap_or_else(lambda: _resolve_default(key, default))
 
@@ -80,6 +91,7 @@ class ScopedState:
         *,
         scope: StateScope | None = None,
     ) -> Option[Any]:
+        """Return Some(value) if stored or if StateKey defines a default, else NOTHING."""
         found = await self._load_opt(key, scope)
 
         if found.is_some():

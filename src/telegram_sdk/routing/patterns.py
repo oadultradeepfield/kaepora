@@ -12,7 +12,12 @@ _TOKEN_RE = re.compile(r"\{(\*?)([A-Za-z_][A-Za-z0-9_]*)\}")
 
 @dataclass(frozen=True, slots=True)
 class CallbackPattern:
-    """Match callback_data with {param} for one segment or {*param} for the rest."""
+    """Compile callback_data templates with {param} and {*param} captures.
+
+    {param} matches one colon-delimited segment. {*param} matches the remaining text,
+    including colons. Literal characters are regex-escaped. Invalid brace syntax or
+    duplicate parameter names raise ConfigurationError at registration time.
+    """
 
     raw: str
     _regex: re.Pattern[str] | None = None

@@ -16,6 +16,12 @@ _DEFAULT_PARSE_MODE: Any = object()
 
 
 class Context:
+    """Per-update interaction and dependency container passed to every handler.
+
+    Binds the update's chat_id, message_id, TelegramAPI client, scoped KV stores, and
+    Cloudflare env so handlers do not pass IDs or credentials manually.
+    """
+
     def __init__(
         self,
         *,
@@ -84,6 +90,10 @@ class Context:
 
     @property
     def state(self) -> ScopedState:
+        """Return the primary scoped state store, or raise StateError if unconfigured.
+
+        Use state_opt when state storage is optional.
+        """
         return unwrap_or_raise(
             self.state_opt.ok_or_else(
                 lambda: StateError(
@@ -97,6 +107,10 @@ class Context:
         return option(self._stores.get(name))
 
     def store(self, name: str) -> ScopedState:
+        """Return a named scoped store, or raise StateError if it is not registered.
+
+        Use store_opt when the store is optional.
+        """
         return unwrap_or_raise(
             self.store_opt(name).ok_or_else(
                 lambda: StateError(
@@ -134,7 +148,11 @@ class Context:
         disable_notification: bool = False,
         extra: Mapping[str, Any] | None = None,
     ) -> Any:
-        """Pass parse_mode=None to disable the default parse mode."""
+        """Send a message to the current chat.
+
+        Pass parse_mode=None to disable the bot's default parse mode. Raise
+        TelegramSDKError when the update has no chat_id, such as an inline callback.
+        """
         chat_id = self._require_chat_id("reply")
 
         payload: dict[str, Any] = {
@@ -160,6 +178,11 @@ class Context:
         parse_mode: ParseMode | str | None = _DEFAULT_PARSE_MODE,
         extra: Mapping[str, Any] | None = None,
     ) -> Any:
+        """Edit message_id or the current update's message.
+
+        Pass parse_mode=None to disable the default parse mode. Raise TelegramSDKError
+        when no chat_id or message_id is available.
+        """
         chat_id = self._require_chat_id("edit")
         target_message_id = self._require_message_id("edit", message_id)
 
@@ -194,6 +217,10 @@ class Context:
         alert: bool = False,
         cache_time: int | None = None,
     ) -> bool:
+        """Answer the active callback query and mark it acknowledged to skip auto-ack.
+
+        Raise TelegramSDKError when called outside a callback handler.
+        """
         callback = unwrap_or_raise(
             option(self.update.callback).ok_or_else(
                 lambda: TelegramSDKError(

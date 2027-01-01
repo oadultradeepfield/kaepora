@@ -9,6 +9,11 @@ __all__ = ["MemoryStateStore"]
 
 
 class MemoryStateStore:
+    """In-memory StateStore with lazy TTL expiry.
+
+    Inject a custom monotonic clock in tests to advance expiration without sleeping.
+    """
+
     def __init__(
         self,
         *,

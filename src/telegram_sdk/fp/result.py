@@ -19,6 +19,8 @@ __all__ = [
 
 @dataclass(frozen=True, slots=True)
 class Ok[T]:
+    """Success branch of Result[T, E]. Error callbacks short-circuit unchanged."""
+
     value: T
 
     def is_ok(self) -> Literal[True]:
@@ -81,6 +83,12 @@ class Ok[T]:
 
 @dataclass(frozen=True, slots=True)
 class Err[E]:
+    """Failure branch of Result[T, E].
+
+    Value callbacks short-circuit unchanged. unwrap() and expect() raise UnwrapError and
+    chain self.error via __cause__ when it is a BaseException.
+    """
+
     error: E
 
     def is_ok(self) -> Literal[False]:

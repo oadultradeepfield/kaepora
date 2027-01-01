@@ -52,6 +52,13 @@ class _MessageRoute:
 
 
 class Bot:
+    """Declarative Telegram router designed for per-request Cloudflare Workers bindings.
+
+    Register routes once at module import time and bind token, state, and env on each
+    request. Updates pass through allowlist checks first, then callback routes, then
+    registered commands, and finally message routes in registration order.
+    """
+
     def __init__(
         self,
         *,
@@ -71,10 +78,20 @@ class Bot:
         self._error_handler: ErrorHandler | None = None
 
     def allow_chats(self, chat_ids: Iterable[int]) -> Self:
+        """Restrict handling to these chat IDs.
+
+        Runtime allowed_chats passed to handle_update merge with this set. If allow_users
+        is also set, an update must match both lists.
+        """
         self._allowed_chats.update(int(chat_id) for chat_id in chat_ids)
         return self
 
     def allow_users(self, user_ids: Iterable[int]) -> Self:
+        """Restrict handling to these user IDs.
+
+        Runtime allowed_users passed to handle_update merge with this set. If allow_chats
+        is also set, an update must match both lists.
+        """
         self._allowed_users.update(int(user_id) for user_id in user_ids)
         return self
 
@@ -85,6 +102,12 @@ class Bot:
         *,
         description: str | None = None,
     ) -> Self:
+        """Register a slash command handler.
+
+        Normalizes leading slashes and case. Commands run before message routes so escape
+        commands like /cancel bypass stateful message handlers. Set description to include
+        this command in sync_commands().
+        """
         normalized = normalize_command_name(name)
 
         self._commands[normalized] = _CommandRoute(
@@ -102,6 +125,11 @@ class Bot:
         *,
         when: Predicate[Callback] | None = None,
     ) -> Self:
+        """Register an inline button callback handler in first-match order.
+
+        Pattern parameters populate cb.params. When auto_ack is enabled, the router calls
+        ctx.ack() after the handler finishes unless the handler already acknowledged it.
+        """
         compiled = CallbackPattern.compile(pattern)
 
         self._callback_routes.append(_CallbackRoute(pattern=compiled, handler=handler, when=when))
@@ -114,6 +142,10 @@ class Bot:
         *,
         when: Predicate[Message] | None = None,
     ) -> Self:
+        """Register a message handler evaluated in registration order.
+
+        The first route whose optional when predicate returns True handles the message.
+        """
         self._message_routes.append(_MessageRoute(handler=handler, when=when))
         return self
 
@@ -141,6 +173,11 @@ class Bot:
         background: bool = False,
         response_factory: ResponseFactory | None = None,
     ) -> Any:
+        """Handle a Cloudflare Workers webhook fetch request.
+
+        Runs handlers inline by default. Pass background=True with wait_until=ctx.waitUntil
+        when a handler may exceed Telegram's webhook response timeout.
+        """
         return await handle_webhook_http(
             request,
             dispatch=lambda payload: self.handle_update(
@@ -172,7 +209,11 @@ class Bot:
         allowed_users: Iterable[int] | None = None,
         reraise: bool = False,
     ) -> bool:
-        """Return True when a route handles the update."""
+        """Dispatch one update and return True when a route handles it.
+
+        Unhandled exceptions route to on_error or log when reraise is False so webhooks
+        return HTTP 200 and Telegram stops retrying.
+        """
         update = Update.from_dict(raw_update)
         api = TelegramAPI(token, transport or WorkersFetchTransport())
 
@@ -202,6 +243,7 @@ class Bot:
                 return await self._dispatch_message(ctx, update.message)
 
             return False
+        # Top-level webhook boundary: isolate handler failures from the HTTP response.
         except Exception as err:
             if self._error_handler is not None:
                 await self._error_handler(ctx, err)

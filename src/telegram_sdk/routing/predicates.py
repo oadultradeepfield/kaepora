@@ -62,6 +62,8 @@ def in_flow(
     store: str | None = None,
     scope: StateScope | None = None,
 ) -> Predicate[Message | Callback]:
+    """Match updates whose Flow.current equals node. Performs one store read per check."""
+
     async def _matches(ctx: Context, event: Message | Callback) -> bool:
         del event
         snapshot = await ctx.flow(key=key, store=store, scope=scope).load()
@@ -71,6 +73,8 @@ def in_flow(
 
 
 def and_[E](*predicates: Predicate[E]) -> Predicate[E]:
+    """Combine sync and async predicates with short-circuit logical AND."""
+
     async def _combined(ctx: Context, event: E) -> bool:
         for pred in predicates:
             if not await eval_predicate(pred, ctx, event):
@@ -82,6 +86,8 @@ def and_[E](*predicates: Predicate[E]) -> Predicate[E]:
 
 
 def or_[E](*predicates: Predicate[E]) -> Predicate[E]:
+    """Combine sync and async predicates with short-circuit logical OR."""
+
     async def _combined(ctx: Context, event: E) -> bool:
         for pred in predicates:
             if await eval_predicate(pred, ctx, event):

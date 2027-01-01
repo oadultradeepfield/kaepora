@@ -8,6 +8,12 @@ __all__ = ["KVStateStore"]
 
 
 class KVStateStore:
+    """StateStore adapter for a Cloudflare Workers KV namespace binding.
+
+    Set prefix to isolate SDK keys when sharing one KV namespace with other Worker data.
+    Forwards positive TTL values to KV as expirationTtl.
+    """
+
     def __init__(
         self,
         kv: Any,

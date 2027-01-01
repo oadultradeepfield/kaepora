@@ -22,9 +22,11 @@ class FlowSnapshot:
 
 
 class Flow:
-    """Stores current node, bounded history, and payload under one KV key.
+    """Single-key multi-step flow with a bounded navigation history stack.
 
-    Each transition performs one read and one write.
+    Stores current, history, and data as one JSON blob so each transition uses one KV
+    read and one KV write. One key prevents partial updates under Cloudflare KV eventual
+    consistency.
     """
 
     def __init__(
@@ -47,6 +49,7 @@ class Flow:
 
     async def load(self) -> FlowSnapshot:
         raw = await self._state.get(self._key, scope=self._scope)
+        # Treat corrupt or non-mapping values as an empty flow so users do not get stuck.
         if not isinstance(raw, Mapping):
             return FlowSnapshot()
 
@@ -76,6 +79,7 @@ class Flow:
         snapshot = await self.load()
         history = list(snapshot.history)
 
+        # Skip pushing the current node on self-transitions to keep back() meaningful.
         if snapshot.current is not None and snapshot.current != node:
             history.append(snapshot.current)
             if self._max_history == 0:
@@ -98,6 +102,7 @@ class Flow:
         data: Mapping[str, Any] | None = None,
         merge: bool = True,
     ) -> FlowSnapshot:
+        """Pop the previous node from history into current, or set current to None."""
         snapshot = await self.load()
         if snapshot.history:
             next_current: str | None = snapshot.history[-1]

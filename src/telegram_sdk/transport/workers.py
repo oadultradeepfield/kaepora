@@ -12,7 +12,11 @@ __all__ = ["WorkersFetchTransport"]
 
 
 class WorkersFetchTransport:
-    """HTTP transport that uses pyodide.http.pyfetch and falls back to js.fetch."""
+    """HTTP transport for Cloudflare Python Workers.
+
+    Uses pyodide.http.pyfetch when available and falls back to js.fetch with to_js.
+    Raise ConfigurationError when invoked outside a Pyodide runtime.
+    """
 
     async def post_json(
         self,

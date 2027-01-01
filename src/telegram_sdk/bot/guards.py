@@ -9,7 +9,11 @@ __all__ = ["is_authorized", "merge_ids", "parse_id_list"]
 
 
 def parse_id_list(raw: str | None) -> frozenset[int]:
-    """Parse comma-separated Telegram integer IDs."""
+    """Parse comma-separated Telegram integer IDs, including negative group IDs.
+
+    Return an empty frozenset for None or blank input. Raise ConfigurationError on any
+    non-integer token.
+    """
     if raw is None or not raw.strip():
         return frozenset()
 

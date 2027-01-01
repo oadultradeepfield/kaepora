@@ -22,6 +22,12 @@ MAX_CALLBACK_DATA_BYTES = 64
 
 @dataclass(frozen=True, slots=True)
 class Button:
+    """Inline keyboard button with either callback_data or url.
+
+    Raise ValueError if text is empty or if both or neither of callback_data and url are
+    set. Raise CallbackDataError if callback_data exceeds Telegram's 64-byte UTF-8 limit.
+    """
+
     text: str
     callback_data: str | None = None
     url: str | None = None
@@ -84,6 +90,10 @@ class InlineKeyboard:
 
 
 def normalize_reply_markup(buttons: KeyboardInput | None) -> dict[str, Any] | None:
+    """Convert an InlineKeyboard or rows of Button and (label, data) tuples to markup.
+
+    Drops empty rows.
+    """
     if buttons is None:
         return None
 

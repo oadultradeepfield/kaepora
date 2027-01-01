@@ -20,6 +20,8 @@ __all__ = [
 
 @dataclass(frozen=True, slots=True)
 class Some[T]:
+    """Present branch of Option[T]. All chaining methods evaluate their callbacks."""
+
     value: T
 
     def is_some(self) -> Literal[True]:
@@ -83,6 +85,12 @@ class Some[T]:
 
 @dataclass(frozen=True, slots=True)
 class Nothing:
+    """Absent branch of Option[T].
+
+    Chaining methods short-circuit without invoking callbacks. unwrap() and expect()
+    raise UnwrapError.
+    """
+
     def is_some(self) -> Literal[False]:
         return False
 

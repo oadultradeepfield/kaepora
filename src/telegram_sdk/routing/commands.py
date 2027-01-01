@@ -34,6 +34,7 @@ def parse_command(message: Message) -> Command | None:
     name = match.group(1).lower()
     mention = match.group(2).lower() if match.group(2) else None
     raw_args = parts[1].strip() if len(parts) > 1 else ""
+    # Split on whitespace instead of shlex so unmatched quotes in user text never fail.
     args = tuple(raw_args.split()) if raw_args else ()
 
     return Command(

@@ -14,6 +14,12 @@ DEFAULT_API_BASE_URL = "https://api.telegram.org"
 
 
 class TelegramAPI:
+    """Telegram Bot API JSON client.
+
+    Strips None fields before sending. Use call() to raise TelegramAPIError on failure,
+    or call_result() to inspect errors as Result without raising.
+    """
+
     def __init__(
         self,
         token: str,

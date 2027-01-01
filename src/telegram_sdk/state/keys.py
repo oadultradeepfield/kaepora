@@ -15,6 +15,13 @@ UNSET: Any = object()
 
 
 class StateScope(StrEnum):
+    """Key isolation level prepended to state keys.
+
+    CHAT formats as chat:{chat_id}:{key}. USER formats as user:{user_id}:{key}.
+    CHAT_USER formats as chat:{chat_id}:user:{user_id}:{key}. GLOBAL formats as
+    global:{key}.
+    """
+
     CHAT = "chat"
     USER = "user"
     CHAT_USER = "chat_user"
@@ -23,6 +30,12 @@ class StateScope(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class StateKey[T]:
+    """Typed descriptor co-locating key name, default, scope, TTL, and JSON codecs.
+
+    Enforces static type checks on ScopedState.get and ScopedState.set. Runtime schema
+    validation only runs when you provide a decode callable.
+    """
+
     name: str
     default: T = UNSET
     scope: StateScope | None = None
