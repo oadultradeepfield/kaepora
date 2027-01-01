@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run tests
+        env:
+          PYTHONPATH: src
+        run: uv run --no-project python -W error -m unittest discover -s tests -v
+
+      - name: Format and lint
+        run: |
+          uvx ruff format --check src tests
+          uvx ruff check src tests
+
+      - name: Type check
+        run: |
+          uvx basedpyright src tests
+          uvx mypy --strict src tests
+          uvx ty check src tests
+
+      - name: Build package
+        run: uv build
