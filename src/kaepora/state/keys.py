@@ -83,7 +83,9 @@ class DefaultStateKey[T](BaseStateKey[T]):
     default: T
 
     def __post_init__(self) -> None:
-        super().__post_init__()
+        # Use two-argument super because Python 3.12 @dataclass(slots=True)
+        # binds zero-arg super() to the pre-slotted class object.
+        super(DefaultStateKey, self).__post_init__()
         if self.default is UNSET:
             raise ValueError("DefaultStateKey requires a default value.")
 
