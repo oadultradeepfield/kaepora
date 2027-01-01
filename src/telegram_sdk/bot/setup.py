@@ -23,9 +23,7 @@ async def register_webhook(
         {
             "url": url,
             "secret_token": secret_token,
-            "allowed_updates": (
-                list(allowed_updates) if allowed_updates is not None else None
-            ),
+            "allowed_updates": (list(allowed_updates) if allowed_updates is not None else None),
             "drop_pending_updates": True if drop_pending_updates else None,
         },
     )
@@ -39,9 +37,7 @@ async def publish_commands(
     token: str,
     transport: Transport | None = None,
 ) -> bool:
-    payload = [
-        {"command": name, "description": description} for name, description in commands
-    ]
+    payload = [{"command": name, "description": description} for name, description in commands]
 
     api = TelegramAPI(token, transport or WorkersFetchTransport())
     result = await api.call("setMyCommands", {"commands": payload})

@@ -104,9 +104,7 @@ class Bot:
     ) -> Self:
         compiled = CallbackPattern.compile(pattern)
 
-        self._callback_routes.append(
-            _CallbackRoute(pattern=compiled, handler=handler, when=when)
-        )
+        self._callback_routes.append(_CallbackRoute(pattern=compiled, handler=handler, when=when))
 
         return self
 

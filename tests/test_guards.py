@@ -23,12 +23,7 @@ class GuardsAndErrorHandlingTests(unittest.IsolatedAsyncioTestCase):
         async def on_unauth(ctx: Context) -> None:
             unauthorized_chats.append(ctx.chat_id)
 
-        bot = (
-            Bot()
-            .allow_chats([100])
-            .command("/ping", on_ping)
-            .on_unauthorized(on_unauth)
-        )
+        bot = Bot().allow_chats([100]).command("/ping", on_ping).on_unauthorized(on_unauth)
 
         runner = TestBot(bot, allowed_chats=parse_id_list("200, 300"))
 

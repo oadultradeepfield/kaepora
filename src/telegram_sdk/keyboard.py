@@ -79,9 +79,7 @@ class InlineKeyboard:
 
     def to_reply_markup(self) -> dict[str, Any]:
         return {
-            "inline_keyboard": [
-                [button.to_dict() for button in row] for row in self._rows if row
-            ]
+            "inline_keyboard": [[button.to_dict() for button in row] for row in self._rows if row]
         }
 
 

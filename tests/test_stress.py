@@ -111,16 +111,12 @@ class ConcurrencyStressTests(unittest.IsolatedAsyncioTestCase):
         async def on_click(ctx: Context, cb: Callback) -> None:
             snap = await ctx.flow().load()
 
-            await ctx.edit(
-                f"chat={ctx.chat_id}:item={cb.params['id']}:node={snap.current}"
-            )
+            await ctx.edit(f"chat={ctx.chat_id}:item={cb.params['id']}:node={snap.current}")
 
         async def on_note(ctx: Context, msg: Message) -> None:
             snap = await ctx.flow().goto("done", data={"note": msg.text})
 
-            await ctx.reply(
-                f"chat={ctx.chat_id}:prev={snap.previous}:note={snap.data['note']}"
-            )
+            await ctx.reply(f"chat={ctx.chat_id}:prev={snap.previous}:note={snap.data['note']}")
 
         async def on_err(ctx: Context, err: Exception) -> None:
             del err
@@ -172,9 +168,7 @@ class ConcurrencyStressTests(unittest.IsolatedAsyncioTestCase):
 
         unauth_runner = TestBot(bot, transport=transport, state=state, reraise=False)
 
-        tasks: list[Coroutine[Any, Any, Any]] = [
-            run_chat_sequence(cid) for cid in allowed
-        ]
+        tasks: list[Coroutine[Any, Any, Any]] = [run_chat_sequence(cid) for cid in allowed]
 
         tasks.extend(
             unauth_runner.send_command("/step blocked", chat_id=cid, user_id=cid)

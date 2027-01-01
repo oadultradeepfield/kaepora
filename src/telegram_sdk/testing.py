@@ -31,13 +31,9 @@ class TestBot:
         self.stores = dict(stores) if stores is not None else {}
         self.env = env
 
-        self.allowed_chats = (
-            frozenset(allowed_chats) if allowed_chats is not None else None
-        )
+        self.allowed_chats = frozenset(allowed_chats) if allowed_chats is not None else None
 
-        self.allowed_users = (
-            frozenset(allowed_users) if allowed_users is not None else None
-        )
+        self.allowed_users = frozenset(allowed_users) if allowed_users is not None else None
 
         self.reraise = reraise
         self._update_seq = 1

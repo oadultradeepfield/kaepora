@@ -32,9 +32,7 @@ class CallbackPattern:
         for match in _TOKEN_RE.finditer(pattern):
             literal = pattern[cursor : match.start()]
             if "{" in literal or "}" in literal:
-                raise ConfigurationError(
-                    f"Invalid brace syntax in pattern {pattern!r}."
-                )
+                raise ConfigurationError(f"Invalid brace syntax in pattern {pattern!r}.")
 
             regex_parts.append(re.escape(literal))
 
