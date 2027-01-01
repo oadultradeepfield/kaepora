@@ -1,0 +1,295 @@
+from __future__ import annotations
+
+import logging
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Self
+
+from ..context import Context
+from ..models import Callback, Command, Message, ParseMode, Update
+from ..routing import (
+    CallbackPattern,
+    Predicate,
+    eval_predicate,
+    normalize_command_name,
+    parse_command,
+)
+from ..state import StateStore
+from ..transport import TelegramAPI, Transport, WorkersFetchTransport
+from .guards import is_authorized, merge_ids
+from .setup import publish_commands, register_webhook
+from .workers import ResponseFactory, WaitUntil, handle_webhook_http
+
+__all__ = ["Bot"]
+
+logger = logging.getLogger(__name__)
+
+type CommandHandler = Callable[[Context, Command], Awaitable[Any]]
+type CallbackHandler = Callable[[Context, Callback], Awaitable[Any]]
+type MessageHandler = Callable[[Context, Message], Awaitable[Any]]
+type UnauthorizedHandler = Callable[[Context], Awaitable[Any]]
+type ErrorHandler = Callable[[Context, Exception], Awaitable[Any]]
+
+
+@dataclass(frozen=True, slots=True)
+class _CommandRoute:
+    name: str
+    handler: CommandHandler
+    description: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _CallbackRoute:
+    pattern: CallbackPattern
+    handler: CallbackHandler
+    when: Predicate[Callback] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _MessageRoute:
+    handler: MessageHandler
+    when: Predicate[Message] | None = None
+
+
+class Bot:
+    def __init__(
+        self,
+        *,
+        parse_mode: ParseMode | str | None = ParseMode.HTML,
+        bot_username: str | None = None,
+        auto_ack: bool = True,
+    ) -> None:
+        self._parse_mode = parse_mode
+        self._bot_username = bot_username.lstrip("@").lower() if bot_username else None
+        self._auto_ack = auto_ack
+        self._allowed_chats: set[int] = set()
+        self._allowed_users: set[int] = set()
+        self._commands: dict[str, _CommandRoute] = {}
+        self._callback_routes: list[_CallbackRoute] = []
+        self._message_routes: list[_MessageRoute] = []
+        self._unauthorized_handler: UnauthorizedHandler | None = None
+        self._error_handler: ErrorHandler | None = None
+
+    def allow_chats(self, chat_ids: Iterable[int]) -> Self:
+        self._allowed_chats.update(int(chat_id) for chat_id in chat_ids)
+        return self
+
+    def allow_users(self, user_ids: Iterable[int]) -> Self:
+        self._allowed_users.update(int(user_id) for user_id in user_ids)
+        return self
+
+    def command(
+        self,
+        name: str,
+        handler: CommandHandler,
+        *,
+        description: str | None = None,
+    ) -> Self:
+        normalized = normalize_command_name(name)
+
+        self._commands[normalized] = _CommandRoute(
+            name=normalized,
+            handler=handler,
+            description=description,
+        )
+
+        return self
+
+    def callback(
+        self,
+        pattern: str,
+        handler: CallbackHandler,
+        *,
+        when: Predicate[Callback] | None = None,
+    ) -> Self:
+        compiled = CallbackPattern.compile(pattern)
+
+        self._callback_routes.append(
+            _CallbackRoute(pattern=compiled, handler=handler, when=when)
+        )
+
+        return self
+
+    def message(
+        self,
+        handler: MessageHandler,
+        *,
+        when: Predicate[Message] | None = None,
+    ) -> Self:
+        self._message_routes.append(_MessageRoute(handler=handler, when=when))
+        return self
+
+    def on_unauthorized(self, handler: UnauthorizedHandler) -> Self:
+        self._unauthorized_handler = handler
+        return self
+
+    def on_error(self, handler: ErrorHandler) -> Self:
+        self._error_handler = handler
+        return self
+
+    async def handle_worker_request(
+        self,
+        request: Any,
+        *,
+        token: str,
+        webhook_secret: str | None = None,
+        transport: Transport | None = None,
+        state: StateStore | None = None,
+        stores: Mapping[str, StateStore] | None = None,
+        env: Any = None,
+        allowed_chats: Iterable[int] | None = None,
+        allowed_users: Iterable[int] | None = None,
+        wait_until: WaitUntil | None = None,
+        background: bool = False,
+        response_factory: ResponseFactory | None = None,
+    ) -> Any:
+        return await handle_webhook_http(
+            request,
+            dispatch=lambda payload: self.handle_update(
+                payload,
+                token=token,
+                transport=transport,
+                state=state,
+                stores=stores,
+                env=env,
+                allowed_chats=allowed_chats,
+                allowed_users=allowed_users,
+            ),
+            webhook_secret=webhook_secret,
+            wait_until=wait_until,
+            background=background,
+            response_factory=response_factory,
+        )
+
+    async def handle_update(
+        self,
+        raw_update: Mapping[str, Any],
+        *,
+        token: str,
+        transport: Transport | None = None,
+        state: StateStore | None = None,
+        stores: Mapping[str, StateStore] | None = None,
+        env: Any = None,
+        allowed_chats: Iterable[int] | None = None,
+        allowed_users: Iterable[int] | None = None,
+        reraise: bool = False,
+    ) -> bool:
+        """Return True when a route handles the update."""
+        update = Update.from_dict(raw_update)
+        api = TelegramAPI(token, transport or WorkersFetchTransport())
+
+        ctx = Context(
+            update=update,
+            api=api,
+            default_parse_mode=self._parse_mode,
+            state_store=state,
+            stores=stores,
+            env=env,
+        )
+
+        effective_chats = merge_ids(self._allowed_chats, allowed_chats)
+        effective_users = merge_ids(self._allowed_users, allowed_users)
+
+        try:
+            if not is_authorized(update, effective_chats, effective_users):
+                if self._unauthorized_handler is not None:
+                    await self._unauthorized_handler(ctx)
+
+                return False
+
+            if update.callback is not None:
+                return await self._dispatch_callback(ctx, update.callback)
+
+            if update.message is not None:
+                return await self._dispatch_message(ctx, update.message)
+
+            return False
+        except Exception as err:
+            if self._error_handler is not None:
+                await self._error_handler(ctx, err)
+                return False
+
+            if reraise:
+                raise
+
+            logger.exception(
+                "Unhandled error while processing Telegram update %s",
+                update.update_id,
+            )
+
+            return False
+
+    async def set_webhook(
+        self,
+        url: str,
+        *,
+        token: str,
+        secret_token: str | None = None,
+        allowed_updates: Sequence[str] | None = None,
+        drop_pending_updates: bool = False,
+        transport: Transport | None = None,
+    ) -> bool:
+        return await register_webhook(
+            url,
+            token=token,
+            secret_token=secret_token,
+            allowed_updates=allowed_updates,
+            drop_pending_updates=drop_pending_updates,
+            transport=transport,
+        )
+
+    async def sync_commands(
+        self,
+        *,
+        token: str,
+        transport: Transport | None = None,
+    ) -> bool:
+        """Call setMyCommands with every registered command that has a description."""
+        commands = [
+            (route.name, route.description)
+            for route in self._commands.values()
+            if route.description
+        ]
+
+        return await publish_commands(commands, token=token, transport=transport)
+
+    async def _dispatch_callback(self, ctx: Context, callback: Callback) -> bool:
+        for route in self._callback_routes:
+            params = route.pattern.match(callback.data)
+            if params is None:
+                continue
+
+            matched_callback = callback.with_params(params)
+            if not await eval_predicate(route.when, ctx, matched_callback):
+                continue
+
+            await route.handler(ctx, matched_callback)
+            if self._auto_ack and not ctx.acked:
+                await ctx.ack()
+
+            return True
+
+        return False
+
+    async def _dispatch_message(self, ctx: Context, message: Message) -> bool:
+        command = parse_command(message)
+        if command is not None and self._command_matches_bot(command):
+            route = self._commands.get(command.name)
+            if route is not None:
+                await route.handler(ctx, command)
+                return True
+
+        for msg_route in self._message_routes:
+            if not await eval_predicate(msg_route.when, ctx, message):
+                continue
+
+            await msg_route.handler(ctx, message)
+            return True
+
+        return False
+
+    def _command_matches_bot(self, command: Command) -> bool:
+        if command.mention is None or self._bot_username is None:
+            return True
+
+        return command.mention == self._bot_username
