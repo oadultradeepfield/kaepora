@@ -1,14 +1,12 @@
-<p align="center">
-  <img src="https://raw.githubusercontent.com/oadultradeepfield/kaepora/main/docs/assets/kaepora.png" width="160" alt="Kaepora pixel-art owl mascot" />
-</p>
+![kaepora banner](https://raw.githubusercontent.com/oadultradeepfield/kaepora/main/docs/assets/kaepora-banner.png)
 
-<h1 align="center">kaepora</h1>
+# kaepora
 
-<p align="center">
-  Hoo hoot! Zero-dependency Telegram Bot SDK for Cloudflare Python Workers.
-</p>
+[![PyPI](https://img.shields.io/pypi/v/kaepora.svg)](https://pypi.org/project/kaepora/)
+[![Python](https://img.shields.io/pypi/pyversions/kaepora.svg)](https://pypi.org/project/kaepora/)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/oadultradeepfield/kaepora/blob/main/LICENSE)
 
----
+Hoo hoot! Zero-dependency Telegram Bot SDK for Cloudflare Python Workers.
 
 Named after Kaepora Gaebora from *Ocarina of Time*, `kaepora` runs Telegram bots on Cloudflare Python Workers with zero third-party runtime dependencies.
 
@@ -56,7 +54,7 @@ BUTTONS = [[("No", "owl:repeat"), ("Yes", "owl:done")]]
 
 
 async def on_start(ctx: Context, cmd: Command) -> None:
-    name = cmd.arg(0, "Link") or "Link"
+    name = cmd.arg(0, "Link")
     await ctx.reply(
         f"Hello <b>{escape_html(name)}</b>. {SPEECH}",
         buttons=BUTTONS,
@@ -130,7 +128,7 @@ async def on_error(ctx: Context, err: Exception) -> None:
 
 ## Testing
 
-Use `TestBot` to test commands, inline callbacks, and KV state locally:
+Use `TestBot` to test commands, inline callbacks, and state locally:
 
 ```python
 import unittest
@@ -141,12 +139,13 @@ from kaepora import TestBot
 class BotTests(unittest.IsolatedAsyncioTestCase):
     async def test_start_and_repeat(self) -> None:
         runner = TestBot(bot)
-        await runner.send_command("/start Link")
-        await runner.click("owl:repeat")
 
-        self.assertIn("Link", runner.replies[0]["text"])
-        self.assertIn("repeat it", runner.edits[0]["text"])
-        self.assertEqual(len(runner.acks), 1)
+        start = await runner.send_command("/start Link")
+        repeat = await runner.click("owl:repeat")
+
+        self.assertIn("Link", start.reply.text)
+        self.assertIn("repeat it", repeat.edit.text)
+        self.assertEqual(len(repeat.acks), 1)
 ```
 
 Run the test suite from the repository root:

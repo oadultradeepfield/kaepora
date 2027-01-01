@@ -7,6 +7,9 @@ Each example assumes Python 3.12 or later and runs on Cloudflare Python Workers 
 Call `bot.set_webhook` and `bot.sync_commands` once after deployment from an admin route or setup script:
 
 ```python
+from kaepora import Bot
+
+
 async def configure_bot(bot: Bot, token: str, secret: str) -> None:
     await bot.set_webhook(
         "https://my-bot.example.workers.dev/webhook",
@@ -37,11 +40,11 @@ class Draft(TypedDict):
 
 
 DRAFT_KEY = StateKey[Draft]("draft", ttl=600)
-TIMEZONE_KEY = StateKey[str]("timezone", default="UTC", scope=StateScope.USER)
+TIMEZONE_KEY = StateKey.with_default("timezone", "UTC", scope=StateScope.USER)
 
 
 async def on_tz(ctx: Context, cmd: Command) -> None:
-    tz = cmd.arg(0, "UTC") or "UTC"
+    tz = cmd.arg(0, "UTC")
     await ctx.store("prefs").set(TIMEZONE_KEY, tz)
     await ctx.reply(f"Timezone set to {tz}.")
 
@@ -49,7 +52,7 @@ async def on_tz(ctx: Context, cmd: Command) -> None:
 async def on_draft(ctx: Context, cmd: Command) -> None:
     title = cmd.raw_args or "Untitled"
     await ctx.state.set(DRAFT_KEY, Draft(title=title, priority=1))
-    tz = await ctx.store("prefs").get(TIMEZONE_KEY) or "UTC"
+    tz = await ctx.store("prefs").get(TIMEZONE_KEY)
     await ctx.reply(f"Saved draft ({tz}).")
 
 
@@ -157,20 +160,18 @@ class Default(WorkerEntrypoint):
 ```python
 import unittest
 
-from kaepora import MemoryStateStore, StateScope, TestBot
+from kaepora import TestBot
 
 
 class TodoSessionTests(unittest.IsolatedAsyncioTestCase):
     async def test_session_steps(self) -> None:
-        runner = TestBot(
-            bot,
-            stores={"prefs": MemoryStateStore(scope=StateScope.USER)},
-        )
+        runner = TestBot(bot)
 
         await runner.send_command("/new")
-        await runner.send_message("Ship release")
-        await runner.click("session:save")
+        confirm = await runner.send_message("Ship release")
+        saved = await runner.click("session:save")
 
-        self.assertEqual(runner.acks[-1]["text"], "Saved!")
-        self.assertIn("Ship release", runner.edits[-1]["text"])
+        self.assertEqual(confirm.reply.button_callbacks, ("session:save", "session:back"))
+        self.assertEqual(saved.ack.text, "Saved!")
+        self.assertIn("Ship release", saved.edit.text)
 ```

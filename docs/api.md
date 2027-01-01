@@ -22,7 +22,7 @@ All registration methods return `self` for chaining:
 
 Call these methods to dispatch updates or register your bot with Telegram:
 
-- `await bot.handle_worker_request(request, *, token, webhook_secret=None, transport=None, state=None, stores=None, env=None, allowed_chats=None, allowed_users=None, wait_until=None, background=False, response_factory=None)`: Validate HTTP `POST`, verify `X-Telegram-Bot-Api-Secret-Token` in constant time, parse the JSON object, and dispatch the update. Return `405` for non-POST requests, `401` on secret mismatch, `400` for invalid JSON, and `200` after dispatch. Runs inline by default. Pass `background=True` and `wait_until=self.ctx.waitUntil` to return `200` before the handler completes.
+- `await bot.handle_worker_request(request, *, token, webhook_secret=None, transport=None, state=None, stores=None, env=None, allowed_chats=None, allowed_users=None, wait_until=None, background=False, response_factory=None)`: Validate HTTP `POST`, verify `X-Telegram-Bot-Api-Secret-Token` in constant time, parse the JSON object, and dispatch the update. Returns `405` for non-POST requests, `401` on secret mismatch, `400` for invalid JSON, and `200` after dispatch. Runs inline by default. Pass `background=True` and `wait_until=self.ctx.waitUntil` to return `200` before the handler completes.
 - `await bot.handle_update(raw_update, *, token, transport=None, state=None, stores=None, env=None, allowed_chats=None, allowed_users=None, reraise=False) -> bool`: Parse and dispatch one update dictionary. Returns `True` when a route handles the update.
 - `await bot.set_webhook(url, *, token, secret_token=None, allowed_updates=None, drop_pending_updates=False, transport=None) -> bool`: Call Telegram `setWebhook`.
 - `await bot.sync_commands(*, token, transport=None) -> bool`: Call Telegram `setMyCommands` for every registered command that sets `description`.
@@ -42,7 +42,7 @@ Each `Context` exposes these attributes and read-only properties:
 - `api`: Bound `TelegramAPI` client.
 - `env`: Runtime environment object passed to `handle_worker_request` or `handle_update`.
 - `acked`: `True` after `ctx.ack()` succeeds.
-- `state`: Primary `ScopedState`. Raises `StateError` if no `state` store was passed.
+- `state`: Primary `ScopedState`. Raises `StateError` if no `state` store is configured.
 
 ### Methods
 
@@ -64,7 +64,7 @@ Use these methods to access stores and send Telegram API actions:
 - `User`: `id`, `first_name`, `last_name`, `username`, `is_bot`, `language_code`, `full_name`.
 - `Chat`: `id`, `type`, `title`, `username`.
 - `Message`: `message_id`, `chat`, `user`, `text`, `caption`, `reply_to`, `has_photo`, `has_document`, `has_voice`, `content`, `raw`.
-- `Command`: `name`, `args`, `raw_args`, `message`, `mention`, `arg(index, default=None)`.
+- `Command`: `name`, `args`, `raw_args`, `message`, `mention`, `arg(index)` returning `str | None`, and `arg(index, default)` returning `str | D`.
 - `Callback`: `id`, `data`, `user`, `params`, `message`, `raw`.
 - `Update`: `update_id`, `message`, `callback`, `chat`, `chat_id`, `user`, `user_id`, `message_id`, `raw`.
 
@@ -91,22 +91,28 @@ Filter callback queries and messages with patterns and predicates:
 Persist scoped JSON state and multi-step sessions with these types:
 
 - `StateScope`: `CHAT`, `USER`, `CHAT_USER`, `GLOBAL`.
-- `StateKey[T](name, default=..., scope=None, ttl=None, encode=None, decode=None)`: Typed key descriptor. Enforces static type checks on `ScopedState.get` and `ScopedState.set`.
+- `StateKey[T](name, *, default=..., scope=None, ttl=None, encode=None, decode=None)`: Typed key descriptor. Enforces static type checks on `ScopedState.get` and `ScopedState.set`.
+- `StateKey.with_default(name, default, *, scope=None, ttl=None, encode=None, decode=None) -> DefaultStateKey[V]`: Build a `DefaultStateKey` with a required default so `ScopedState.get()` returns `V` instead of `V | None`.
+- `DefaultStateKey[T](name, default, *, scope=None, ttl=None, encode=None, decode=None)`: `StateKey` subclass that requires `default` at construction time.
 - `StateStore`: Protocol with `prefix`, `default_scope`, `get_raw`, `put_raw`, and `delete_raw`.
 - `KVStateStore(kv, *, prefix="kaepora", scope=StateScope.CHAT)`: Cloudflare Workers KV adapter. Forwards positive TTL values as `expirationTtl`.
 - `MemoryStateStore(*, prefix="kaepora", scope=StateScope.CHAT, clock=time.monotonic)`: In-memory store with lazy TTL expiry.
 - `ScopedState`: `await get(key, default=..., *, scope=None)`, `await set(key, value, *, ttl=None, scope=None)`, `await delete(key, *, scope=None)`.
-- `Session`: Stores `SessionState(step, history, data)` under one key. Methods: `await get()`, `await goto(step, *, data=None, merge=True)`, `await back(*, data=None, merge=True)`, `await clear()`.
+- `Session`: Stores `SessionState(step, history, data)` (with `.previous`) under one key. Methods: `await get()`, `await goto(step, *, data=None, merge=True)`, `await back(*, data=None, merge=True)`, `await clear()`.
 
 ## Transport and testing
 
 Inject custom HTTP transports or run bots in memory with these classes:
 
 - `Transport`: Protocol with `async def post_json(url, payload) -> TransportResponse`.
+- `TransportResponse(status, body)`: Frozen, slotted dataclass returned by `Transport.post_json`.
 - `WorkersFetchTransport`: Uses `pyodide.http.pyfetch` and falls back to `js.fetch`.
-- `MemoryTransport(responder=None)`: In-memory transport that records `RecordedCall` entries in `.calls`. Accepts an optional `ResponseHandler` callable.
+- `MemoryTransport(responder=None)`: In-memory transport that records `RecordedCall(method, url, payload)` entries in `.calls`. Accepts an optional `ResponseHandler` (`Callable[[str, Mapping[str, Any]], Mapping[str, Any]]`).
 - `TelegramAPI(token, transport, *, base_url="https://api.telegram.org")`: Exposes `await call(method, payload=None)`.
-- `TestBot(bot, *, token="test-token", transport=None, state=None, stores=None, env=None, allowed_chats=None, allowed_users=None, reraise=True)`: Local test runner with `send_command`, `send_message`, `click`, `send_update`, `calls`, `replies`, `edits`, `acks`, and `clear_calls`.
+- `TestBot(bot, *, token="test-token", transport=None, state=None, stores=None, env=None, allowed_chats=None, allowed_users=None, reraise=True)`: Local test runner with `send_command`, `send_message`, `click`, `send_update`, `calls`, `replies`, `edits`, `acks`, and `clear_calls`. Each interaction method returns a `TurnResult`.
+- `TurnResult`: Per-turn result exposing `handled`, `calls`, `replies`, `edits`, `acks`, and single-item helpers `reply`, `edit`, and `ack` that raise `AssertionError` when none occurred in that turn.
+- `SentMessage`: Typed `sendMessage` or `editMessageText` capture exposing `chat_id`, `text`, `parse_mode`, `message_id`, `reply_to_message_id`, `disable_notification`, `reply_markup`, `button_labels`, `button_callbacks`, and `raw`.
+- `CallbackAck`: Typed `answerCallbackQuery` capture exposing `callback_query_id`, `text`, `alert`, `cache_time`, and `raw`.
 
 ## Errors
 
