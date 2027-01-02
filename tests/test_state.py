@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import unittest
-from typing import TypedDict, assert_type
+from typing import Any, TypedDict, assert_type, cast
 
 from kaepora import (
     Bot,
@@ -17,6 +17,7 @@ from kaepora import (
     StateError,
     StateKey,
     StateScope,
+    StateStores,
     TestBot,
     all_of,
     at_step,
@@ -215,6 +216,35 @@ class StateAndSessionTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(StateError):
             await reset_view.get(user_key)
+
+    async def test_invalid_falsy_scope_override_raises_state_error(self) -> None:
+        store = MemoryStateStore(scope=StateScope.GLOBAL)
+        scoped = ScopedState(store, chat_id=1, user_id=2)
+        invalid_scope = cast(Any, "")
+
+        with self.assertRaises(StateError):
+            await scoped.get("k", scope=invalid_scope)
+
+        with self.assertRaises(StateError):
+            await scoped.set("k", "v", scope=invalid_scope)
+
+        with self.assertRaises(StateError):
+            await scoped.delete("k", scope=invalid_scope)
+
+    async def test_state_stores_copies_named_mapping_defensively(self) -> None:
+        primary = ScopedState(MemoryStateStore())
+        prefs = ScopedState(MemoryStateStore(prefix="prefs"))
+        extra = ScopedState(MemoryStateStore(prefix="extra"))
+        original: dict[str, ScopedState] = {"prefs": prefs}
+
+        stores = StateStores(primary=primary, named=original)
+        original["extra"] = extra
+        del original["prefs"]
+
+        self.assertIs(stores.state, primary)
+        self.assertIs(stores.store("prefs"), prefs)
+        with self.assertRaises(StateError):
+            stores.store("extra")
 
 
 if __name__ == "__main__":

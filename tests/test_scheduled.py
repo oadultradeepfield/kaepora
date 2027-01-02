@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import math
 import unittest
 from dataclasses import dataclass
+from typing import Any, cast
 
 from kaepora import (
     Bot,
@@ -13,6 +15,7 @@ from kaepora import (
     MemoryTransport,
     Messenger,
     ParseMode,
+    RecordedCall,
     ScheduledContext,
     ScheduledEvent,
     StateError,
@@ -21,6 +24,7 @@ from kaepora import (
     StateStores,
     TelegramAPI,
     TestBot,
+    TurnResult,
 )
 
 
@@ -130,6 +134,139 @@ class ScheduledContextTests(unittest.IsolatedAsyncioTestCase):
         existing = ScheduledEvent(cron="0 9 * * *", scheduled_time=123)
         self.assertIs(ScheduledEvent.from_controller(existing), existing)
 
+        direct_ws = ScheduledEvent(cron=" 0 9 * * * ")
+        self.assertEqual(direct_ws.cron, "0 9 * * *")
+
+    async def test_scheduled_event_direct_whitespace_matches_route(self) -> None:
+        seen: list[str] = []
+
+        async def on_morning(ctx: ScheduledContext) -> None:
+            seen.append(ctx.cron)
+
+        bot = Bot().scheduled("0 9 * * *", on_morning)
+        event = ScheduledEvent(cron=" 0 9 * * * ")
+        self.assertEqual(event.cron, "0 9 * * *")
+
+        ran = await bot.handle_scheduled(event, token="tok", transport=MemoryTransport())
+        self.assertEqual(ran, 1)
+        self.assertEqual(seen, ["0 9 * * *"])
+
+    async def test_scheduled_event_from_controller_edge_scheduled_times(self) -> None:
+        @dataclass
+        class _MixedController:
+            cron: str
+            scheduledTime: Any = None
+            scheduled_time: Any = None
+
+        invalid_values: tuple[Any, ...] = (
+            math.nan,
+            math.inf,
+            -math.inf,
+            True,
+            False,
+            "123",
+        )
+
+        for raw in invalid_values:
+            event = ScheduledEvent.from_controller(
+                _MixedController(cron="0 9 * * *", scheduledTime=raw)
+            )
+            self.assertIsNone(event.scheduled_time, f"Expected None for {raw!r}")
+
+            fallback = ScheduledEvent.from_controller(
+                _MixedController(
+                    cron="0 9 * * *",
+                    scheduledTime=raw,
+                    scheduled_time=1_700_000_000_000,
+                )
+            )
+            self.assertEqual(
+                fallback.scheduled_time,
+                1_700_000_000_000,
+                f"Expected fallback for {raw!r}",
+            )
+
+        zero_event = ScheduledEvent.from_controller(
+            _MixedController(cron="0 9 * * *", scheduledTime=0, scheduled_time=999)
+        )
+        self.assertEqual(zero_event.scheduled_time, 0)
+        self.assertIs(type(zero_event.scheduled_time), int)
+
+        float_event = ScheduledEvent.from_controller(
+            _MixedController(cron="0 9 * * *", scheduledTime=1_700_000_000_000.0)
+        )
+        self.assertEqual(float_event.scheduled_time, 1_700_000_000_000)
+        self.assertIs(type(float_event.scheduled_time), int)
+
+    async def test_messenger_extra_ack_and_raw_call(self) -> None:
+        transport = MemoryTransport()
+        messenger = Messenger(
+            TelegramAPI("tok", transport),
+            default_parse_mode=ParseMode.HTML,
+        )
+
+        await messenger.send(1, "no extra", extra=None)
+        await messenger.send(1, "empty extra", extra={})
+        await messenger.send(1, "protected", extra={"protect_content": True})
+        await messenger.edit(1, 10, "edit no extra", extra=None)
+        await messenger.edit(1, 10, "edit empty extra", extra={})
+        await messenger.edit(1, 10, "edit extra", extra={"disable_web_page_preview": True})
+        self.assertTrue(await messenger.ack("cb-1"))
+        self.assertTrue(await messenger.ack("cb-2", "Saved", alert=True, cache_time=5))
+        await messenger.call("getMe")
+        await messenger.call("close", {"force": True})
+
+        self.assertEqual(
+            transport.calls[0].payload,
+            {"chat_id": 1, "text": "no extra", "parse_mode": "HTML"},
+        )
+        self.assertEqual(
+            transport.calls[1].payload,
+            {"chat_id": 1, "text": "empty extra", "parse_mode": "HTML"},
+        )
+        self.assertEqual(
+            transport.calls[2].payload,
+            {
+                "chat_id": 1,
+                "text": "protected",
+                "parse_mode": "HTML",
+                "protect_content": True,
+            },
+        )
+        self.assertEqual(
+            transport.calls[3].payload,
+            {"chat_id": 1, "message_id": 10, "text": "edit no extra", "parse_mode": "HTML"},
+        )
+        self.assertEqual(
+            transport.calls[4].payload,
+            {"chat_id": 1, "message_id": 10, "text": "edit empty extra", "parse_mode": "HTML"},
+        )
+        self.assertEqual(
+            transport.calls[5].payload,
+            {
+                "chat_id": 1,
+                "message_id": 10,
+                "text": "edit extra",
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+            },
+        )
+        self.assertEqual(transport.calls[6].method, "answerCallbackQuery")
+        self.assertEqual(transport.calls[6].payload, {"callback_query_id": "cb-1"})
+        self.assertEqual(
+            transport.calls[7].payload,
+            {
+                "callback_query_id": "cb-2",
+                "text": "Saved",
+                "show_alert": True,
+                "cache_time": 5,
+            },
+        )
+        self.assertEqual(transport.calls[8].method, "getMe")
+        self.assertEqual(transport.calls[8].payload, {})
+        self.assertEqual(transport.calls[9].method, "close")
+        self.assertEqual(transport.calls[9].payload, {"force": True})
+
     async def test_state_and_named_stores_with_rescoping(self) -> None:
         transport = MemoryTransport()
         messenger = Messenger(TelegramAPI("tok", transport))
@@ -235,12 +372,13 @@ class BotScheduledDispatchTests(unittest.IsolatedAsyncioTestCase):
             raise RuntimeError("cron boom")
 
         bot = Bot()
+        untyped_bot = cast(Any, bot)
 
         with self.assertRaises(ConfigurationError):
-            bot.scheduled(bad_zero_arg)  # type: ignore[arg-type]
+            untyped_bot.scheduled(bad_zero_arg)
 
         with self.assertRaises(ConfigurationError):
-            bot.scheduled("0 9 * * *")  # type: ignore[arg-type]
+            untyped_bot.scheduled("0 9 * * *")
 
         with self.assertRaises(ConfigurationError):
             bot.scheduled("   ", exploding)
@@ -250,6 +388,24 @@ class BotScheduledDispatchTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(ConfigurationError):
             bot.scheduled(("0 9 * * *", ""), exploding)
+
+        with self.assertRaises(ConfigurationError):
+            untyped_bot.scheduled(b"0 9 * * *", exploding)
+
+        with self.assertRaises(ConfigurationError):
+            untyped_bot.scheduled(bytearray(b"0 9 * * *"), exploding)
+
+        with self.assertRaises(ConfigurationError):
+            untyped_bot.scheduled([123], exploding)
+
+        with self.assertRaises(ConfigurationError):
+            untyped_bot.scheduled((None,), exploding)
+
+        with self.assertRaises(ConfigurationError):
+            untyped_bot.scheduled(exploding, None)
+
+        with self.assertRaises(ConfigurationError):
+            untyped_bot.scheduled("0 9 * * *", None)
 
         bot.scheduled("0 9 * * *", exploding)
         transport = MemoryTransport()
@@ -308,6 +464,89 @@ class BotScheduledDispatchTests(unittest.IsolatedAsyncioTestCase):
             [(msg.chat_id, msg.text) for msg in morning.replies],
             [(101, "Reminder: Standup"), (202, "Reminder: Ship PR")],
         )
+
+    async def test_scheduled_generator_crons_and_handler_name_preservation(self) -> None:
+        seen: list[str] = []
+
+        async def my_digest_handler(ctx: ScheduledContext) -> None:
+            seen.append(ctx.cron)
+
+        cron_gen = (c for c in ("0 9 * * *", " 0 18 * * * "))
+        bot = Bot().scheduled(cron_gen, my_digest_handler)
+        self.assertEqual(
+            getattr(bot._scheduled_routes[0].handler, "__name__", None),
+            "my_digest_handler",
+        )
+
+        transport = MemoryTransport()
+        self.assertEqual(
+            await bot.handle_scheduled(
+                ScheduledEvent(cron="0 9 * * *"),
+                token="tok",
+                transport=transport,
+            ),
+            1,
+        )
+        self.assertEqual(
+            await bot.handle_scheduled(
+                ScheduledEvent(cron="0 18 * * *"),
+                token="tok",
+                transport=transport,
+            ),
+            1,
+        )
+        self.assertEqual(seen, ["0 9 * * *", "0 18 * * *"])
+
+    async def test_run_scheduled_controller_overrides_defaults_and_turn_result_generator(
+        self,
+    ) -> None:
+        captured: list[tuple[str, int | None, Any]] = []
+
+        async def catch_all(ctx: ScheduledContext) -> None:
+            captured.append((ctx.cron, ctx.scheduled_time, ctx.controller))
+
+        bot = Bot().scheduled(catch_all)
+        runner = TestBot(bot)
+        ctrl = _JsStyleController(cron="0 9 * * *", scheduledTime=1_700_000_000_000)
+
+        res_ctrl = await runner.run_scheduled(controller=ctrl)
+        self.assertTrue(res_ctrl.handled)
+        self.assertEqual(captured[-1], ("0 9 * * *", 1_700_000_000_000, ctrl))
+
+        res_override = await runner.run_scheduled("0 18 * * *", controller=ctrl)
+        self.assertTrue(res_override.handled)
+        self.assertEqual(captured[-1], ("0 18 * * *", 1_700_000_000_000, ctrl))
+
+        res_time_override = await runner.run_scheduled(scheduled_time=999, controller=ctrl)
+        self.assertTrue(res_time_override.handled)
+        self.assertEqual(captured[-1], ("0 9 * * *", 999, ctrl))
+
+        res_default = await runner.run_scheduled()
+        self.assertTrue(res_default.handled)
+        self.assertEqual(captured[-1], ("* * * * *", None, None))
+
+        call_gen = (
+            call
+            for call in (
+                RecordedCall("sendMessage", "u", {"chat_id": 1, "text": "hi"}),
+                RecordedCall(
+                    "editMessageText",
+                    "u",
+                    {"chat_id": 1, "message_id": 2, "text": "e"},
+                ),
+                RecordedCall(
+                    "answerCallbackQuery",
+                    "u",
+                    {"callback_query_id": "cb-1", "text": "k"},
+                ),
+            )
+        )
+        turn = TurnResult.from_calls(call_gen, handled=True)
+        self.assertTrue(turn.handled)
+        self.assertEqual(len(turn.calls), 3)
+        self.assertEqual(turn.reply.text, "hi")
+        self.assertEqual(turn.edit.text, "e")
+        self.assertEqual(turn.ack.text, "k")
 
 
 if __name__ == "__main__":
