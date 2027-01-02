@@ -470,7 +470,7 @@ class EndToEndWorkerScenarioTests(unittest.IsolatedAsyncioTestCase):
             Bot()
             .command("/sub", on_sub)
             .command("/tz", on_tz)
-            .scheduled(on_daily_digest, cron="0 9 * * *")
+            .scheduled("0 9 * * *", on_daily_digest)
         )
 
         env = _SimWorkerEnv(

@@ -4,7 +4,7 @@ import inspect
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Self, cast
+from typing import Any, Self, cast, overload
 
 from ..context import Context, ScheduledContext
 from ..errors import ConfigurationError
@@ -171,20 +171,44 @@ class Bot:
         self._message_routes.append(_MessageRoute(handler=_adapt_handler(handler), when=when))
         return self
 
+    @overload
+    def scheduled(self, handler: ScheduledHandler, /) -> Self: ...
+
+    @overload
     def scheduled(
         self,
+        cron: str | Iterable[str],
         handler: ScheduledHandler,
-        *,
-        cron: str | Iterable[str] | None = None,
+        /,
+    ) -> Self: ...
+
+    def scheduled(
+        self,
+        cron_or_handler: str | Iterable[str] | ScheduledHandler,
+        handler: ScheduledHandler | None = None,
+        /,
     ) -> Self:
         """Register a Cloudflare Cron Trigger handler evaluated in registration order.
 
-        Accepts either (ctx, event) or (ctx). Omit cron to match every scheduled trigger,
-        or pass a cron string or iterable of cron strings matching wrangler.toml triggers.
-        All matching handlers run in registration order.
+        Pass .scheduled("0 9 * * *", handler) or .scheduled(("...", "..."), handler) to
+        match specific wrangler.toml cron expressions, or .scheduled(handler) to match
+        every trigger. Handlers accept (ctx, event) or (ctx), and all matching handlers
+        run in registration order.
         """
-        crons = _normalize_crons(cron)
-        self._scheduled_routes.append(_ScheduledRoute(handler=_adapt_handler(handler), crons=crons))
+        if handler is None:
+            crons: frozenset[str] | None = None
+            target: Any = cron_or_handler
+        else:
+            crons = _normalize_crons(cast(str | Iterable[str], cron_or_handler))
+            target = handler
+
+        if not callable(target):
+            raise ConfigurationError("scheduled() requires a handler callable.")
+
+        self._scheduled_routes.append(
+            _ScheduledRoute(handler=_adapt_handler(cast(ScheduledHandler, target)), crons=crons)
+        )
+
         return self
 
     def on_unauthorized(self, handler: UnauthorizedHandler) -> Self:
@@ -413,9 +437,9 @@ class Bot:
         return Messenger(api, default_parse_mode=self._parse_mode)
 
 
-def _normalize_crons(cron: str | Iterable[str] | None) -> frozenset[str] | None:
-    if cron is None:
-        return None
+def _normalize_crons(cron: str | Iterable[str]) -> frozenset[str]:
+    if not isinstance(cron, (str, Iterable)):
+        raise ConfigurationError("Scheduled cron filter must be a string or iterable of strings.")
 
     raw_items = (cron,) if isinstance(cron, str) else tuple(cron)
     if not raw_items:

@@ -184,8 +184,8 @@ class BotScheduledDispatchTests(unittest.IsolatedAsyncioTestCase):
 
         bot = (
             Bot()
-            .scheduled(morning_only, cron=" 0 9 * * * ")
-            .scheduled(morning_or_evening, cron=("0 9 * * *", "0 18 * * *"))
+            .scheduled(" 0 9 * * * ", morning_only)
+            .scheduled(("0 9 * * *", "0 18 * * *"), morning_or_evening)
             .scheduled(catch_all)
         )
 
@@ -240,15 +240,18 @@ class BotScheduledDispatchTests(unittest.IsolatedAsyncioTestCase):
             bot.scheduled(bad_zero_arg)  # type: ignore[arg-type]
 
         with self.assertRaises(ConfigurationError):
-            bot.scheduled(exploding, cron="   ")
+            bot.scheduled("0 9 * * *")  # type: ignore[arg-type]
 
         with self.assertRaises(ConfigurationError):
-            bot.scheduled(exploding, cron=())
+            bot.scheduled("   ", exploding)
 
         with self.assertRaises(ConfigurationError):
-            bot.scheduled(exploding, cron=("0 9 * * *", ""))
+            bot.scheduled((), exploding)
 
-        bot.scheduled(exploding, cron="0 9 * * *")
+        with self.assertRaises(ConfigurationError):
+            bot.scheduled(("0 9 * * *", ""), exploding)
+
+        bot.scheduled("0 9 * * *", exploding)
         transport = MemoryTransport()
 
         self.assertEqual(
@@ -289,7 +292,7 @@ class BotScheduledDispatchTests(unittest.IsolatedAsyncioTestCase):
                 note = await ctx.state.for_chat(chat_id).get(note_key)
                 await ctx.messenger.send(chat_id, f"Reminder: {note}")
 
-        bot = Bot().command("/sub", on_sub).scheduled(on_morning, cron="0 9 * * *")
+        bot = Bot().command("/sub", on_sub).scheduled("0 9 * * *", on_morning)
         runner = TestBot(bot)
 
         await runner.send_command("/sub Standup", chat_id=101)
