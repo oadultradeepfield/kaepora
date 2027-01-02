@@ -147,6 +147,101 @@ class Default(WorkerEntrypoint):
         )
 ```
 
+## Send scheduled digests from Cloudflare Cron Triggers
+
+Register `.scheduled()` handlers on `Bot` and forward Cloudflare's `scheduled(self, controller)` entrypoint to `bot.handle_scheduled`. Use `ctx.state.for_chat(chat_id)` to read per-chat KV keys and `ctx.messenger.send(...)` to send proactive messages:
+
+```python
+from workers import WorkerEntrypoint
+
+from kaepora import (
+    Bot,
+    Command,
+    Context,
+    DefaultStateKey,
+    KVStateStore,
+    ScheduledContext,
+    StateKey,
+    StateScope,
+    TelegramAPIError,
+    escape_html,
+)
+
+SUBSCRIBERS_KEY = DefaultStateKey[list[int]]("subscribers", [], scope=StateScope.GLOBAL)
+NOTE_KEY = StateKey[str]("note")
+
+
+async def on_subscribe(ctx: Context, cmd: Command) -> None:
+    assert ctx.chat_id is not None
+    subscribers = await ctx.state.get(SUBSCRIBERS_KEY)
+    if ctx.chat_id not in subscribers:
+        await ctx.state.set(SUBSCRIBERS_KEY, [*subscribers, ctx.chat_id])
+
+    await ctx.state.set(NOTE_KEY, cmd.raw_args or "Daily check-in")
+    await ctx.reply("Subscribed to the 09:00 digest.")
+
+
+async def on_morning_digest(ctx: ScheduledContext) -> None:
+    subscribers = await ctx.state.get(SUBSCRIBERS_KEY)
+    active: list[int] = []
+
+    for chat_id in subscribers:
+        note = await ctx.state.for_chat(chat_id).get(NOTE_KEY) or "Daily check-in"
+
+        try:
+            await ctx.messenger.send(chat_id, f"<b>Morning digest:</b> {escape_html(note)}")
+        except TelegramAPIError as err:
+            if err.error_code == 403:
+                continue
+            raise
+
+        active.append(chat_id)
+
+    await ctx.state.set(SUBSCRIBERS_KEY, active)
+
+
+bot = (
+    Bot()
+    .command("/subscribe", on_subscribe, description="Subscribe to daily digest")
+    .scheduled("0 9 * * *", on_morning_digest)
+)
+
+
+class Default(WorkerEntrypoint):
+    async def fetch(self, request):
+        return await bot.handle_worker_request(
+            request,
+            token=self.env.TELEGRAM_BOT_TOKEN,
+            state=KVStateStore(self.env.BOT_KV),
+            env=self.env,
+        )
+
+    async def scheduled(self, controller):
+        await bot.handle_scheduled(
+            controller,
+            token=self.env.TELEGRAM_BOT_TOKEN,
+            state=KVStateStore(self.env.BOT_KV),
+            env=self.env,
+        )
+```
+
+Configure the matching cron trigger in `wrangler.toml`:
+
+```toml
+[triggers]
+crons = ["0 9 * * *"]
+```
+
+Test commands and cron triggers together in memory with `TestBot.run_scheduled()`:
+
+```python
+runner = TestBot(bot)
+await runner.send_command("/subscribe Standup", chat_id=42)
+digest = await runner.run_scheduled("0 9 * * *")
+assert digest.reply.chat_id == 42
+assert "Standup" in digest.reply.text
+```
+
 ## Test a bot locally with TestBot
 
 `TestBot` injects `MemoryTransport` and `MemoryStateStore` and sets `reraise=True` so handler failures raise directly in tests:

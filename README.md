@@ -18,7 +18,7 @@ Named after Kaepora Gaebora from *Ocarina of Time*, `kaepora` runs Telegram bots
 - [x] Verify `X-Telegram-Bot-Api-Secret-Token` in constant time, enforce chat and user allowlists, and isolate handler errors so Telegram stops retrying failed webhooks.
 - [x] Store per-chat or per-user JSON in Cloudflare KV with typed `StateKey` descriptors, named stores, and single-key `Session` steps.
 - [x] Run commands, button clicks, and state checks locally through `TestBot` with in-memory transport and storage.
-- [ ] Send proactive messages and read KV state from Cloudflare Cron Trigger `scheduled()` handlers without manual transport setup.
+- [x] Send proactive messages and read KV state from Cloudflare Cron Trigger `scheduled()` handlers without manual transport setup.
 - [ ] Show typing indicators with `sendChatAction`, and parse typed fields for incoming photos, documents, and voice notes.
 - [ ] Upload photos and documents over `multipart/form-data`, and download incoming Telegram files as bytes.
 - [ ] Wrap handlers with middleware for logging and rate limits.
@@ -161,7 +161,7 @@ PYTHONPATH=src python3 -m unittest discover -s tests -v
 Read the reference and recipes in `docs/`:
 
 - [API reference](https://github.com/oadultradeepfield/kaepora/blob/main/docs/api.md) documents every public class, method, predicate, and exception.
-- [Examples](https://github.com/oadultradeepfield/kaepora/blob/main/docs/examples.md) covers webhook registration, multiple KV namespaces, multi-step sessions, background execution, and testing.
+- [Examples](https://github.com/oadultradeepfield/kaepora/blob/main/docs/examples.md) covers webhook registration, multiple KV namespaces, multi-step sessions, background execution, Cron Triggers, and testing.
 
 ## Requirements
 
