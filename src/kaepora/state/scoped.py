@@ -14,9 +14,9 @@ __all__ = ["ScopedState"]
 class ScopedState:
     """JSON-serialized, scope-aware view over a StateStore.
 
-    Scope resolution prefers an explicit scope argument, then StateKey.scope, then the
-    store's default_scope. Raise StateError when a required chat_id or user_id is missing
-    or when stored JSON cannot be parsed.
+    Scope resolves in order: explicit scope argument, StateKey.scope, then
+    store.default_scope. Raises StateError when a required chat_id or user_id is
+    missing or when stored JSON is invalid.
     """
 
     def __init__(
@@ -31,11 +31,11 @@ class ScopedState:
         self._user_id = user_id
 
     def for_chat(self, chat_id: int) -> ScopedState:
-        """Return a view bound to chat_id, preserving any existing user_id."""
+        """Return a view bound to chat_id and keep the current user_id."""
         return ScopedState(self._store, chat_id=chat_id, user_id=self._user_id)
 
     def for_user(self, user_id: int) -> ScopedState:
-        """Return a view bound to user_id, preserving any existing chat_id."""
+        """Return a view bound to user_id and keep the current chat_id."""
         return ScopedState(self._store, chat_id=self._chat_id, user_id=user_id)
 
     def scoped(
@@ -44,7 +44,7 @@ class ScopedState:
         chat_id: int | None = None,
         user_id: int | None = None,
     ) -> ScopedState:
-        """Return a fresh view bound to the given chat_id and user_id."""
+        """Return a view bound only to the given chat_id and user_id."""
         return ScopedState(self._store, chat_id=chat_id, user_id=user_id)
 
     @overload
@@ -88,9 +88,9 @@ class ScopedState:
         *,
         scope: StateScope | None = None,
     ) -> Any:
-        """Read and JSON-decode a key. Preserve falsy stored values such as 0 or False.
+        """Read and JSON-decode a key. Preserve falsy stored values such as 0 and False.
 
-        Fall back to explicit default, then StateKey.default, then None when absent.
+        When absent, return the explicit default, then StateKey.default, then None.
         """
         found = await self._load_opt(key, scope)
         return found.unwrap_or_else(lambda: _resolve_default(key, default))
@@ -171,13 +171,20 @@ class ScopedState:
     ) -> str:
         if isinstance(key, BaseStateKey):
             name = key.name
-            scope = scope_override or key.scope or self._store.default_scope
+            key_scope = key.scope
         else:
             if not key:
                 raise ValueError("State key name must not be empty.")
 
             name = key
-            scope = scope_override or self._store.default_scope
+            key_scope = None
+
+        if scope_override is not None:
+            scope = scope_override
+        elif key_scope is not None:
+            scope = key_scope
+        else:
+            scope = self._store.default_scope
 
         prefix = f"{self._store.prefix}:" if self._store.prefix else ""
 
@@ -188,8 +195,8 @@ class ScopedState:
             chat_id = unwrap_or_raise(
                 option(self._chat_id).ok_or_else(
                     lambda: StateError(
-                        "CHAT state scope requires a chat_id "
-                        "(use .for_chat(chat_id) when outside an update)."
+                        "CHAT state scope requires a chat_id. "
+                        "Call for_chat(chat_id) when outside an update."
                     )
                 )
             )
@@ -200,8 +207,8 @@ class ScopedState:
             user_id = unwrap_or_raise(
                 option(self._user_id).ok_or_else(
                     lambda: StateError(
-                        "USER state scope requires a user_id "
-                        "(use .for_user(user_id) when outside an update)."
+                        "USER state scope requires a user_id. "
+                        "Call for_user(user_id) when outside an update."
                     )
                 )
             )

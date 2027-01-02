@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Self, overload
@@ -170,11 +171,12 @@ class Update:
 
 @dataclass(frozen=True, slots=True)
 class ScheduledEvent:
-    """Immutable metadata parsed from a Cloudflare Cron Trigger controller."""
-
     cron: str
     scheduled_time: int | None = None
     controller: Any = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "cron", self.cron.strip())
 
     @classmethod
     def from_controller(cls, controller: Any) -> Self:
@@ -191,10 +193,8 @@ class ScheduledEvent:
         )
 
         scheduled_time = (
-            option(getattr(controller, "scheduledTime", None))
-            .or_else(lambda: option(getattr(controller, "scheduled_time", None)))
-            .filter(lambda raw: isinstance(raw, (int, float)) and not isinstance(raw, bool))
-            .map(int)
+            _parse_scheduled_time(getattr(controller, "scheduledTime", None))
+            .or_else(lambda: _parse_scheduled_time(getattr(controller, "scheduled_time", None)))
             .to_nullable()
         )
 
@@ -208,3 +208,13 @@ class ScheduledEvent:
 def _mapping(data: Mapping[str, Any], key: str) -> Option[Mapping[str, Any]]:
     value = data.get(key)
     return Some(value) if isinstance(value, Mapping) else NOTHING
+
+
+def _parse_scheduled_time(raw: Any) -> Option[int]:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return NOTHING
+
+    if not math.isfinite(raw):
+        return NOTHING
+
+    return Some(int(raw))

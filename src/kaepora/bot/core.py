@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import inspect
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
@@ -26,6 +27,8 @@ from .workers import ResponseFactory, WaitUntil, handle_webhook_http
 __all__ = ["Bot"]
 
 logger = logging.getLogger(__name__)
+
+_NO_HANDLER: Any = object()
 
 type ContextHandler = Callable[[Context], Awaitable[Any]]
 type CommandHandler = Callable[[Context, Command], Awaitable[Any]] | ContextHandler
@@ -185,25 +188,28 @@ class Bot:
     def scheduled(
         self,
         cron_or_handler: str | Iterable[str] | ScheduledHandler,
-        handler: ScheduledHandler | None = None,
+        handler: Any = _NO_HANDLER,
         /,
     ) -> Self:
-        """Register a Cloudflare Cron Trigger handler evaluated in registration order.
+        """Register a Cloudflare Cron Trigger handler.
 
-        Pass .scheduled("0 9 * * *", handler) or .scheduled(("...", "..."), handler) to
-        match specific wrangler.toml cron expressions, or .scheduled(handler) to match
-        every trigger. Handlers accept (ctx, event) or (ctx), and all matching handlers
-        run in registration order.
+        Pass scheduled("0 9 * * *", handler) or scheduled(("...", "..."), handler) to match
+        specific wrangler.toml cron expressions. Pass scheduled(handler) to match every
+        trigger. Handlers accept (ctx, event) or (ctx). All matching handlers run in
+        registration order.
         """
-        if handler is None:
+        if handler is _NO_HANDLER:
+            if not callable(cron_or_handler):
+                raise ConfigurationError("scheduled() requires a handler callable.")
+
             crons: frozenset[str] | None = None
             target: Any = cron_or_handler
         else:
-            crons = _normalize_crons(cast(str | Iterable[str], cron_or_handler))
-            target = handler
+            if not callable(handler):
+                raise ConfigurationError("scheduled() requires a handler callable.")
 
-        if not callable(target):
-            raise ConfigurationError("scheduled() requires a handler callable.")
+            crons = _normalize_crons(cron_or_handler)
+            target = handler
 
         self._scheduled_routes.append(
             _ScheduledRoute(handler=_adapt_handler(cast(ScheduledHandler, target)), crons=crons)
@@ -336,10 +342,10 @@ class Bot:
         stores: Mapping[str, StateStore] | None = None,
         env: Any = None,
     ) -> int:
-        """Dispatch a Cloudflare Cron Trigger run to all matching scheduled handlers.
+        """Dispatch a Cloudflare Cron Trigger to all matching scheduled handlers.
 
-        Accepts a Cloudflare ScheduledController, a ScheduledEvent, or None. Returns
-        the number of matching handlers executed and lets unhandled exceptions propagate.
+        Accept a Cloudflare ScheduledController, a ScheduledEvent, or None. Return the
+        count of executed handlers and let unhandled exceptions propagate.
         """
         event = ScheduledEvent.from_controller(controller)
 
@@ -437,26 +443,6 @@ class Bot:
         return Messenger(api, default_parse_mode=self._parse_mode)
 
 
-def _normalize_crons(cron: str | Iterable[str]) -> frozenset[str]:
-    if not isinstance(cron, (str, Iterable)):
-        raise ConfigurationError("Scheduled cron filter must be a string or iterable of strings.")
-
-    raw_items = (cron,) if isinstance(cron, str) else tuple(cron)
-    if not raw_items:
-        raise ConfigurationError("Scheduled cron filter must not be empty.")
-
-    normalized: list[str] = []
-
-    for item in raw_items:
-        cleaned = item.strip()
-        if not cleaned:
-            raise ConfigurationError("Scheduled cron expression must not be empty.")
-
-        normalized.append(cleaned)
-
-    return frozenset(normalized)
-
-
 def _adapt_handler[C, E](
     handler: Callable[[C, E], Awaitable[Any]] | Callable[[C], Awaitable[Any]],
 ) -> Callable[[C, E], Awaitable[Any]]:
@@ -468,15 +454,41 @@ def _adapt_handler[C, E](
     )
 
     if not has_varargs and positional == 0:
-        raise ConfigurationError("Handler must accept at least one positional argument (ctx).")
+        raise ConfigurationError("Handler must accept at least one positional argument for ctx.")
 
     if has_varargs or positional >= 2:
         return cast(Callable[[C, E], Awaitable[Any]], handler)
 
     ctx_only = cast(Callable[[C], Awaitable[Any]], handler)
 
+    @functools.wraps(ctx_only)
     async def _wrapped(ctx: C, event: E) -> Any:
         del event
         return await ctx_only(ctx)
 
     return _wrapped
+
+
+def _normalize_crons(cron: object) -> frozenset[str]:
+    if isinstance(cron, (bytes, bytearray)) or not isinstance(cron, (str, Iterable)):
+        raise ConfigurationError(
+            "Scheduled cron filter must be a string or an iterable of strings."
+        )
+
+    raw_items: tuple[object, ...] = (cron,) if isinstance(cron, str) else tuple(cron)
+    if not raw_items:
+        raise ConfigurationError("Scheduled cron filter must not be empty.")
+
+    normalized: list[str] = []
+
+    for item in raw_items:
+        if not isinstance(item, str):
+            raise ConfigurationError("Scheduled cron expressions must be strings.")
+
+        cleaned = item.strip()
+        if not cleaned:
+            raise ConfigurationError("Scheduled cron expression must not be empty.")
+
+        normalized.append(cleaned)
+
+    return frozenset(normalized)

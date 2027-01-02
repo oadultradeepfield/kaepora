@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import Self
 
 from .._fp import option, unwrap_or_raise
 from ..errors import StateError
@@ -29,18 +30,22 @@ class StateStores:
         *,
         chat_id: int | None = None,
         user_id: int | None = None,
-    ) -> StateStores:
-        """Bind raw StateStore implementations to optional chat_id and user_id scopes."""
+    ) -> Self:
+        """Bind StateStore instances to optional chat_id and user_id scopes."""
         primary = (
             option(state_store)
             .map(lambda store: ScopedState(store, chat_id=chat_id, user_id=user_id))
             .to_nullable()
         )
 
-        named = {
-            name: ScopedState(store_impl, chat_id=chat_id, user_id=user_id)
-            for name, store_impl in (stores or {}).items()
-        }
+        named = (
+            {
+                name: ScopedState(store_impl, chat_id=chat_id, user_id=user_id)
+                for name, store_impl in stores.items()
+            }
+            if stores is not None
+            else {}
+        )
 
         return cls(primary=primary, named=named)
 
@@ -56,11 +61,11 @@ class StateStores:
         )
 
     def store(self, name: str) -> ScopedState:
-        """Return a named scoped store, or raise StateError if it is not registered."""
+        """Return a named scoped store, or raise StateError if unregistered."""
         return unwrap_or_raise(
             option(self._named.get(name)).ok_or_else(
                 lambda: StateError(
-                    f"Named store {name!r} is not configured. Register it via stores={{...}}."
+                    f"Named store {name!r} is not configured. Register it with stores={{...}}."
                 )
             )
         )

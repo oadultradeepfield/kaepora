@@ -14,7 +14,7 @@ DEFAULT_PARSE_MODE: Any = object()
 
 
 class Messenger:
-    """High-level Telegram Bot API client bound to a TelegramAPI and default parse mode."""
+    """Telegram Bot API client with a default parse mode."""
 
     def __init__(
         self,
@@ -33,7 +33,6 @@ class Messenger:
         method: str,
         payload: Mapping[str, Any] | None = None,
     ) -> Any:
-        """Invoke any Telegram Bot API method directly."""
         return await self._api.call(method, payload)
 
     async def send(
@@ -47,7 +46,7 @@ class Messenger:
         disable_notification: bool = False,
         extra: Mapping[str, Any] | None = None,
     ) -> Any:
-        """Send a message to chat_id. Pass parse_mode=None to disable the default parse mode."""
+        """Send a message. Pass parse_mode=None to omit the default parse mode."""
         payload: dict[str, Any] = {
             "chat_id": chat_id,
             "text": text,
@@ -57,7 +56,7 @@ class Messenger:
             "disable_notification": True if disable_notification else None,
         }
 
-        if extra:
+        if extra is not None:
             payload.update(extra)
 
         return await self._api.call("sendMessage", payload)
@@ -72,7 +71,7 @@ class Messenger:
         parse_mode: ParseMode | str | None = DEFAULT_PARSE_MODE,
         extra: Mapping[str, Any] | None = None,
     ) -> Any:
-        """Edit an existing message in chat_id."""
+        """Edit a message. Pass parse_mode=None to omit the default parse mode."""
         payload: dict[str, Any] = {
             "chat_id": chat_id,
             "message_id": message_id,
@@ -81,13 +80,12 @@ class Messenger:
             "reply_markup": normalize_reply_markup(buttons),
         }
 
-        if extra:
+        if extra is not None:
             payload.update(extra)
 
         return await self._api.call("editMessageText", payload)
 
     async def delete(self, chat_id: int, message_id: int) -> bool:
-        """Delete a message in chat_id."""
         result = await self._api.call(
             "deleteMessage",
             {"chat_id": chat_id, "message_id": message_id},
@@ -103,7 +101,6 @@ class Messenger:
         alert: bool = False,
         cache_time: int | None = None,
     ) -> bool:
-        """Answer a callback query by ID."""
         result = await self._api.call(
             "answerCallbackQuery",
             {
@@ -117,7 +114,6 @@ class Messenger:
         return bool(result)
 
     async def typing(self, chat_id: int, *, action: str = "typing") -> bool:
-        """Send a chat action (default 'typing') to chat_id."""
         result = await self._api.call(
             "sendChatAction",
             {"chat_id": chat_id, "action": action},

@@ -14,10 +14,10 @@ __all__ = ["Context", "ScheduledContext"]
 
 
 class Context:
-    """Per-update interaction and dependency container passed to every handler.
+    """Per-update context passed to every update handler.
 
     Composes Update, Messenger, and StateStores so handlers do not pass chat IDs,
-    message IDs, or credentials manually.
+    message IDs, or tokens manually.
     """
 
     def __init__(
@@ -64,7 +64,7 @@ class Context:
         return self._stores.state
 
     def store(self, name: str) -> ScopedState:
-        """Return a named scoped store, or raise StateError if it is not registered."""
+        """Return a named scoped store, or raise StateError if unregistered."""
         return self._stores.store(name)
 
     def session(
@@ -96,7 +96,7 @@ class Context:
         disable_notification: bool = False,
         extra: Mapping[str, Any] | None = None,
     ) -> Any:
-        """Send a message to the current chat."""
+        """Send a message to the current chat. Pass parse_mode=None to omit the default."""
         return await self.messenger.send(
             self._require_chat_id("reply"),
             text,
@@ -116,7 +116,7 @@ class Context:
         parse_mode: ParseMode | str | None = DEFAULT_PARSE_MODE,
         extra: Mapping[str, Any] | None = None,
     ) -> Any:
-        """Edit message_id or the current update's message."""
+        """Edit message_id or the current message. Pass parse_mode=None to omit the default."""
         return await self.messenger.edit(
             self._require_chat_id("edit"),
             self._require_message_id("edit", message_id),
@@ -145,9 +145,7 @@ class Context:
         """
         callback = unwrap_or_raise(
             option(self.update.callback).ok_or_else(
-                lambda: KaeporaError(
-                    "ctx.ack() can only be called inside a callback query handler."
-                )
+                lambda: KaeporaError("Call ctx.ack() only inside a callback query handler.")
             )
         )
 
@@ -167,9 +165,7 @@ class Context:
     def _require_chat_id(self, action_name: str) -> int:
         return unwrap_or_raise(
             option(self.chat_id).ok_or_else(
-                lambda: KaeporaError(
-                    f"Cannot call ctx.{action_name}(): update has no associated chat_id."
-                )
+                lambda: KaeporaError(f"Cannot call ctx.{action_name}(): update has no chat_id.")
             )
         )
 
@@ -190,11 +186,10 @@ class Context:
 
 
 class ScheduledContext:
-    """Execution container for Cloudflare Cron Trigger runs.
+    """Context passed to scheduled handlers on Cloudflare Cron Trigger runs.
 
-    Composes ScheduledEvent, Messenger, and StateStores without requiring an incoming
-    Telegram update. Send messages via ctx.messenger and access KV state via ctx.state
-    or ctx.store(name) (using .for_chat() / .for_user() for scoped keys).
+    Send messages with ctx.messenger. Read and write state with ctx.state or
+    ctx.store(name), and bind chat or user IDs with for_chat() and for_user().
     """
 
     def __init__(
@@ -224,9 +219,9 @@ class ScheduledContext:
 
     @property
     def state(self) -> ScopedState:
-        """Return the primary unbound state store, or raise StateError if unconfigured."""
+        """Return the primary state store, or raise StateError if unconfigured."""
         return self._stores.state
 
     def store(self, name: str) -> ScopedState:
-        """Return a named unbound store, or raise StateError if it is not registered."""
+        """Return a named store, or raise StateError if unregistered."""
         return self._stores.store(name)
