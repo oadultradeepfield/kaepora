@@ -5,20 +5,23 @@ from dataclasses import dataclass
 
 from kaepora import (
     Bot,
+    Command,
     ConfigurationError,
+    Context,
     DefaultStateKey,
     MemoryStateStore,
     MemoryTransport,
+    Messenger,
     ParseMode,
+    ScheduledContext,
+    ScheduledEvent,
     StateError,
     StateKey,
     StateScope,
+    StateStores,
     TelegramAPI,
+    TestBot,
 )
-from kaepora.context import ScheduledContext
-from kaepora.messenger import Messenger
-from kaepora.models import ScheduledEvent
-from kaepora.state import StateStores
 
 
 @dataclass
@@ -263,6 +266,45 @@ class BotScheduledDispatchTests(unittest.IsolatedAsyncioTestCase):
                 token="tok",
                 transport=transport,
             )
+
+    async def test_testbot_run_scheduled_shares_state_with_commands(self) -> None:
+        subs_key = DefaultStateKey[list[int]]("subscribers", [], scope=StateScope.GLOBAL)
+        note_key = StateKey[str]("note")
+
+        async def on_sub(ctx: Context, cmd: Command) -> None:
+            chat_id = ctx.chat_id
+            assert chat_id is not None
+
+            subs = await ctx.state.get(subs_key)
+            if chat_id not in subs:
+                await ctx.state.set(subs_key, [*subs, chat_id])
+
+            await ctx.state.set(note_key, cmd.raw_args or "Default reminder")
+            await ctx.reply("Subscribed!")
+
+        async def on_morning(ctx: ScheduledContext) -> None:
+            subs = await ctx.state.get(subs_key)
+
+            for chat_id in subs:
+                note = await ctx.state.for_chat(chat_id).get(note_key)
+                await ctx.messenger.send(chat_id, f"Reminder: {note}")
+
+        bot = Bot().command("/sub", on_sub).scheduled(on_morning, cron="0 9 * * *")
+        runner = TestBot(bot)
+
+        await runner.send_command("/sub Standup", chat_id=101)
+        await runner.send_command("/sub Ship PR", chat_id=202)
+
+        missed = await runner.run_scheduled("0 18 * * *")
+        self.assertFalse(missed.handled)
+        self.assertEqual(missed.replies, ())
+
+        morning = await runner.run_scheduled("0 9 * * *")
+        self.assertTrue(morning.handled)
+        self.assertEqual(
+            [(msg.chat_id, msg.text) for msg in morning.replies],
+            [(101, "Reminder: Standup"), (202, "Reminder: Ship PR")],
+        )
 
 
 if __name__ == "__main__":

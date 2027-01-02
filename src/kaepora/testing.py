@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from .bot import Bot
+from .models import ScheduledEvent
 from .state import MemoryStateStore, StateStore
 from .transport import MemoryTransport, RecordedCall
 
@@ -115,6 +116,28 @@ class TurnResult:
             )
 
         return self.acks[-1]
+
+    @classmethod
+    def from_calls(cls, calls: Sequence[RecordedCall], *, handled: bool) -> TurnResult:
+        turn_calls = tuple(calls)
+
+        return cls(
+            handled=handled,
+            calls=turn_calls,
+            replies=tuple(
+                SentMessage.from_payload(c.payload) for c in turn_calls if c.method == "sendMessage"
+            ),
+            edits=tuple(
+                SentMessage.from_payload(c.payload)
+                for c in turn_calls
+                if c.method == "editMessageText"
+            ),
+            acks=tuple(
+                CallbackAck.from_payload(c.payload)
+                for c in turn_calls
+                if c.method == "answerCallbackQuery"
+            ),
+        )
 
 
 class TestBot:
@@ -288,25 +311,34 @@ class TestBot:
             reraise=self.reraise,
         )
 
-        turn_calls = tuple(self.transport.calls[start_index:])
+        return TurnResult.from_calls(self.transport.calls[start_index:], handled=handled)
 
-        return TurnResult(
-            handled=handled,
-            calls=turn_calls,
-            replies=tuple(
-                SentMessage.from_payload(c.payload) for c in turn_calls if c.method == "sendMessage"
-            ),
-            edits=tuple(
-                SentMessage.from_payload(c.payload)
-                for c in turn_calls
-                if c.method == "editMessageText"
-            ),
-            acks=tuple(
-                CallbackAck.from_payload(c.payload)
-                for c in turn_calls
-                if c.method == "answerCallbackQuery"
-            ),
+    async def run_scheduled(
+        self,
+        cron: str = "* * * * *",
+        *,
+        scheduled_time: int | None = None,
+        controller: Any = None,
+    ) -> TurnResult:
+        """Run all matching scheduled handlers and return a TurnResult for this trigger."""
+        event = ScheduledEvent(
+            cron=cron.strip(),
+            scheduled_time=scheduled_time,
+            controller=controller,
         )
+
+        start_index = len(self.transport.calls)
+
+        executed = await self.bot.handle_scheduled(
+            event,
+            token=self.token,
+            transport=self.transport,
+            state=self.state,
+            stores=self.stores,
+            env=self.env,
+        )
+
+        return TurnResult.from_calls(self.transport.calls[start_index:], handled=executed > 0)
 
     def _next_update_id(self) -> int:
         current = self._update_seq
