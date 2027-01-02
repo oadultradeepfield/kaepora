@@ -6,10 +6,10 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Self, cast
 
-from ..context import Context
+from ..context import Context, ScheduledContext
 from ..errors import ConfigurationError
 from ..messenger import Messenger
-from ..models import Callback, Command, Message, ParseMode, Update
+from ..models import Callback, Command, Message, ParseMode, ScheduledEvent, Update
 from ..routing import (
     CallbackPattern,
     Predicate,
@@ -31,6 +31,10 @@ type ContextHandler = Callable[[Context], Awaitable[Any]]
 type CommandHandler = Callable[[Context, Command], Awaitable[Any]] | ContextHandler
 type CallbackHandler = Callable[[Context, Callback], Awaitable[Any]] | ContextHandler
 type MessageHandler = Callable[[Context, Message], Awaitable[Any]] | ContextHandler
+type ScheduledContextHandler = Callable[[ScheduledContext], Awaitable[Any]]
+type ScheduledHandler = (
+    Callable[[ScheduledContext, ScheduledEvent], Awaitable[Any]] | ScheduledContextHandler
+)
 type UnauthorizedHandler = ContextHandler
 type ErrorHandler = Callable[[Context, Exception], Awaitable[Any]]
 
@@ -53,6 +57,15 @@ class _CallbackRoute:
 class _MessageRoute:
     handler: Callable[[Context, Message], Awaitable[Any]]
     when: Predicate[Message] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _ScheduledRoute:
+    handler: Callable[[ScheduledContext, ScheduledEvent], Awaitable[Any]]
+    crons: frozenset[str] | None = None
+
+    def matches(self, cron: str) -> bool:
+        return self.crons is None or cron in self.crons
 
 
 class Bot:
@@ -78,6 +91,7 @@ class Bot:
         self._commands: dict[str, _CommandRoute] = {}
         self._callback_routes: list[_CallbackRoute] = []
         self._message_routes: list[_MessageRoute] = []
+        self._scheduled_routes: list[_ScheduledRoute] = []
         self._unauthorized_handler: UnauthorizedHandler | None = None
         self._error_handler: ErrorHandler | None = None
 
@@ -157,6 +171,22 @@ class Bot:
         self._message_routes.append(_MessageRoute(handler=_adapt_handler(handler), when=when))
         return self
 
+    def scheduled(
+        self,
+        handler: ScheduledHandler,
+        *,
+        cron: str | Iterable[str] | None = None,
+    ) -> Self:
+        """Register a Cloudflare Cron Trigger handler evaluated in registration order.
+
+        Accepts either (ctx, event) or (ctx). Omit cron to match every scheduled trigger,
+        or pass a cron string or iterable of cron strings matching wrangler.toml triggers.
+        All matching handlers run in registration order.
+        """
+        crons = _normalize_crons(cron)
+        self._scheduled_routes.append(_ScheduledRoute(handler=_adapt_handler(handler), crons=crons))
+        return self
+
     def on_unauthorized(self, handler: UnauthorizedHandler) -> Self:
         self._unauthorized_handler = handler
         return self
@@ -223,8 +253,7 @@ class Bot:
         return HTTP 200 and Telegram stops retrying.
         """
         update = Update.from_dict(raw_update)
-        api = TelegramAPI(token, transport or WorkersFetchTransport())
-        messenger = Messenger(api=api, default_parse_mode=self._parse_mode)
+        messenger = self._make_messenger(token, transport)
 
         bound_stores = StateStores.bind(
             state,
@@ -272,6 +301,37 @@ class Bot:
             )
 
             return False
+
+    async def handle_scheduled(
+        self,
+        controller: Any = None,
+        *,
+        token: str,
+        transport: Transport | None = None,
+        state: StateStore | None = None,
+        stores: Mapping[str, StateStore] | None = None,
+        env: Any = None,
+    ) -> int:
+        """Dispatch a Cloudflare Cron Trigger run to all matching scheduled handlers.
+
+        Accepts a Cloudflare ScheduledController, a ScheduledEvent, or None. Returns
+        the number of matching handlers executed and lets unhandled exceptions propagate.
+        """
+        event = ScheduledEvent.from_controller(controller)
+
+        ctx = ScheduledContext(
+            event=event,
+            messenger=self._make_messenger(token, transport),
+            stores=StateStores.bind(state, stores),
+            env=env,
+        )
+
+        matching = [route for route in self._scheduled_routes if route.matches(event.cron)]
+
+        for route in matching:
+            await route.handler(ctx, event)
+
+        return len(matching)
 
     async def set_webhook(
         self,
@@ -348,10 +408,34 @@ class Bot:
 
         return command.mention == self._bot_username
 
+    def _make_messenger(self, token: str, transport: Transport | None) -> Messenger:
+        api = TelegramAPI(token, transport or WorkersFetchTransport())
+        return Messenger(api, default_parse_mode=self._parse_mode)
 
-def _adapt_handler[E](
-    handler: Callable[[Context, E], Awaitable[Any]] | ContextHandler,
-) -> Callable[[Context, E], Awaitable[Any]]:
+
+def _normalize_crons(cron: str | Iterable[str] | None) -> frozenset[str] | None:
+    if cron is None:
+        return None
+
+    raw_items = (cron,) if isinstance(cron, str) else tuple(cron)
+    if not raw_items:
+        raise ConfigurationError("Scheduled cron filter must not be empty.")
+
+    normalized: list[str] = []
+
+    for item in raw_items:
+        cleaned = item.strip()
+        if not cleaned:
+            raise ConfigurationError("Scheduled cron expression must not be empty.")
+
+        normalized.append(cleaned)
+
+    return frozenset(normalized)
+
+
+def _adapt_handler[C, E](
+    handler: Callable[[C, E], Awaitable[Any]] | Callable[[C], Awaitable[Any]],
+) -> Callable[[C, E], Awaitable[Any]]:
     params = inspect.signature(handler).parameters.values()
     has_varargs = any(p.kind is inspect.Parameter.VAR_POSITIONAL for p in params)
     positional = sum(
@@ -363,11 +447,11 @@ def _adapt_handler[E](
         raise ConfigurationError("Handler must accept at least one positional argument (ctx).")
 
     if has_varargs or positional >= 2:
-        return cast(Callable[[Context, E], Awaitable[Any]], handler)
+        return cast(Callable[[C, E], Awaitable[Any]], handler)
 
-    ctx_only = cast(ContextHandler, handler)
+    ctx_only = cast(Callable[[C], Awaitable[Any]], handler)
 
-    async def _wrapped(ctx: Context, event: E) -> Any:
+    async def _wrapped(ctx: C, event: E) -> Any:
         del event
         return await ctx_only(ctx)
 

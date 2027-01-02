@@ -4,6 +4,8 @@ import unittest
 from dataclasses import dataclass
 
 from kaepora import (
+    Bot,
+    ConfigurationError,
     DefaultStateKey,
     MemoryStateStore,
     MemoryTransport,
@@ -122,6 +124,9 @@ class ScheduledContextTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(none_event.scheduled_time)
         self.assertIsNone(none_event.controller)
 
+        existing = ScheduledEvent(cron="0 9 * * *", scheduled_time=123)
+        self.assertIs(ScheduledEvent.from_controller(existing), existing)
+
     async def test_state_and_named_stores_with_rescoping(self) -> None:
         transport = MemoryTransport()
         messenger = Messenger(TelegramAPI("tok", transport))
@@ -157,6 +162,107 @@ class ScheduledContextTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(StateError):
             _ = bare_ctx.state
+
+
+class BotScheduledDispatchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_multi_match_cron_routing_and_handler_arities(self) -> None:
+        order: list[str] = []
+
+        async def morning_only(ctx: ScheduledContext) -> None:
+            order.append(f"morning:{ctx.cron}")
+            await ctx.messenger.send(42, "Good morning")
+
+        async def morning_or_evening(ctx: ScheduledContext, event: ScheduledEvent) -> None:
+            order.append(f"pair:{event.cron}:{event.scheduled_time}")
+            await ctx.messenger.send(42, f"Digest ({event.cron})")
+
+        async def catch_all(ctx: ScheduledContext) -> None:
+            order.append(f"all:{ctx.cron}")
+
+        bot = (
+            Bot()
+            .scheduled(morning_only, cron=" 0 9 * * * ")
+            .scheduled(morning_or_evening, cron=("0 9 * * *", "0 18 * * *"))
+            .scheduled(catch_all)
+        )
+
+        transport = MemoryTransport()
+        ctrl = _JsStyleController(cron="0 9 * * *", scheduledTime=1_700_000_000_000)
+
+        ran = await bot.handle_scheduled(ctrl, token="tok", transport=transport)
+        self.assertEqual(ran, 3)
+        self.assertEqual(
+            order,
+            [
+                "morning:0 9 * * *",
+                "pair:0 9 * * *:1700000000000",
+                "all:0 9 * * *",
+            ],
+        )
+        self.assertEqual(len(transport.calls), 2)
+
+        order.clear()
+        transport.clear()
+
+        ran_evening = await bot.handle_scheduled(
+            ScheduledEvent(cron="0 18 * * *", scheduled_time=1_700_000_500_000),
+            token="tok",
+            transport=transport,
+        )
+
+        self.assertEqual(ran_evening, 2)
+        self.assertEqual(order, ["pair:0 18 * * *:1700000500000", "all:0 18 * * *"])
+        self.assertEqual(len(transport.calls), 1)
+
+        order.clear()
+        ran_other = await bot.handle_scheduled(
+            ScheduledEvent(cron="*/5 * * * *"),
+            token="tok",
+            transport=transport,
+        )
+        self.assertEqual(ran_other, 1)
+        self.assertEqual(order, ["all:*/5 * * * *"])
+
+    async def test_unmatched_cron_validation_and_error_propagation(self) -> None:
+        async def bad_zero_arg() -> None:
+            return None
+
+        async def exploding(ctx: ScheduledContext) -> None:
+            del ctx
+            raise RuntimeError("cron boom")
+
+        bot = Bot()
+
+        with self.assertRaises(ConfigurationError):
+            bot.scheduled(bad_zero_arg)  # type: ignore[arg-type]
+
+        with self.assertRaises(ConfigurationError):
+            bot.scheduled(exploding, cron="   ")
+
+        with self.assertRaises(ConfigurationError):
+            bot.scheduled(exploding, cron=())
+
+        with self.assertRaises(ConfigurationError):
+            bot.scheduled(exploding, cron=("0 9 * * *", ""))
+
+        bot.scheduled(exploding, cron="0 9 * * *")
+        transport = MemoryTransport()
+
+        self.assertEqual(
+            await bot.handle_scheduled(
+                ScheduledEvent(cron="0 12 * * *"),
+                token="tok",
+                transport=transport,
+            ),
+            0,
+        )
+
+        with self.assertRaises(RuntimeError):
+            await bot.handle_scheduled(
+                ScheduledEvent(cron="0 9 * * *"),
+                token="tok",
+                transport=transport,
+            )
 
 
 if __name__ == "__main__":

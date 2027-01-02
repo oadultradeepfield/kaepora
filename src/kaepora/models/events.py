@@ -178,20 +178,24 @@ class ScheduledEvent:
 
     @classmethod
     def from_controller(cls, controller: Any) -> Self:
+        if isinstance(controller, cls):
+            return controller
+
         if controller is None:
             return cls(cron="")
 
-        raw_cron = getattr(controller, "cron", "")
-        cron = "" if raw_cron is None else str(raw_cron).strip()
-
-        raw_time = getattr(controller, "scheduledTime", None)
-        if raw_time is None:
-            raw_time = getattr(controller, "scheduled_time", None)
+        cron = (
+            option(getattr(controller, "cron", None))
+            .map(lambda raw: str(raw).strip())
+            .unwrap_or("")
+        )
 
         scheduled_time = (
-            int(raw_time)
-            if isinstance(raw_time, (int, float)) and not isinstance(raw_time, bool)
-            else None
+            option(getattr(controller, "scheduledTime", None))
+            .or_else(lambda: option(getattr(controller, "scheduled_time", None)))
+            .filter(lambda raw: isinstance(raw, (int, float)) and not isinstance(raw, bool))
+            .map(int)
+            .to_nullable()
         )
 
         return cls(
