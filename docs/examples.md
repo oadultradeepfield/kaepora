@@ -1,6 +1,6 @@
 # Examples
 
-Each example assumes Python 3.12 or later and runs on Cloudflare Python Workers or locally with `TestBot`.
+Each example requires Python 3.12 or later and runs on Cloudflare Python Workers or locally with `TestBot`.
 
 ## Register a webhook and command menu
 
@@ -20,11 +20,11 @@ async def configure_bot(bot: Bot, token: str, secret: str) -> None:
     await bot.sync_commands(token=token)
 ```
 
-`sync_commands` publishes every `.command()` route that specifies a `description`.
+`bot.sync_commands` publishes every `.command()` route that sets `description`.
 
 ## Use multiple KV namespaces with typed keys
 
-Bind one KV namespace as the primary `state` store and pass additional namespaces through `stores`:
+Bind one KV namespace as the primary `state` store and pass extra namespaces through `stores`:
 
 ```python
 from typing import TypedDict
@@ -70,9 +70,9 @@ class Default(WorkerEntrypoint):
         )
 ```
 
-## Build a multi-step session with Back and Cancel
+## Build a multi-step session with back and cancel
 
-`Session` stores the active step, bounded history stack, and accumulated data under one KV key. Commands run before message routes, so `/cancel` always escapes an active session:
+`Session` stores the active step, step history, and data under one KV key. Commands run before message routes, so `/cancel` always escapes an active session:
 
 ```python
 from kaepora import (
@@ -129,7 +129,7 @@ bot = (
 
 ## Run slow handlers in the background
 
-Telegram retries webhook requests that time out. When a handler calls a slow upstream API, pass `background=True` and `wait_until=self.ctx.waitUntil` so the Worker returns HTTP `200` right away:
+Telegram retries webhook requests that time out. When a handler calls a slow upstream API, pass `background=True` and `wait_until=self.ctx.waitUntil` so the Worker returns HTTP `200` before the handler finishes:
 
 ```python
 from workers import WorkerEntrypoint
@@ -149,7 +149,7 @@ class Default(WorkerEntrypoint):
 
 ## Send scheduled digests from Cloudflare Cron Triggers
 
-Register `.scheduled()` handlers on `Bot` and forward Cloudflare's `scheduled(self, controller)` entrypoint to `bot.handle_scheduled`. Use `ctx.state.for_chat(chat_id)` to read per-chat KV keys and `ctx.messenger.send(...)` to send proactive messages:
+Register a handler with `bot.scheduled()`, then forward the Worker `scheduled(self, controller)` entrypoint to `bot.handle_scheduled`:
 
 ```python
 from workers import WorkerEntrypoint
@@ -172,10 +172,10 @@ NOTE_KEY = StateKey[str]("note")
 
 
 async def on_subscribe(ctx: Context, cmd: Command) -> None:
-    assert ctx.chat_id is not None
+    chat_id = cmd.message.chat.id
     subscribers = await ctx.state.get(SUBSCRIBERS_KEY)
-    if ctx.chat_id not in subscribers:
-        await ctx.state.set(SUBSCRIBERS_KEY, [*subscribers, ctx.chat_id])
+    if chat_id not in subscribers:
+        await ctx.state.set(SUBSCRIBERS_KEY, [*subscribers, chat_id])
 
     await ctx.state.set(NOTE_KEY, cmd.raw_args or "Daily check-in")
     await ctx.reply("Subscribed to the 09:00 digest.")
@@ -186,7 +186,7 @@ async def on_morning_digest(ctx: ScheduledContext) -> None:
     active: list[int] = []
 
     for chat_id in subscribers:
-        note = await ctx.state.for_chat(chat_id).get(NOTE_KEY) or "Daily check-in"
+        note = await ctx.state.for_chat(chat_id).get(NOTE_KEY, "Daily check-in")
 
         try:
             await ctx.messenger.send(chat_id, f"<b>Morning digest:</b> {escape_html(note)}")
@@ -197,7 +197,8 @@ async def on_morning_digest(ctx: ScheduledContext) -> None:
 
         active.append(chat_id)
 
-    await ctx.state.set(SUBSCRIBERS_KEY, active)
+    if active != subscribers:
+        await ctx.state.set(SUBSCRIBERS_KEY, active)
 
 
 bot = (
@@ -225,16 +226,18 @@ class Default(WorkerEntrypoint):
         )
 ```
 
-Configure the matching cron trigger in `wrangler.toml`:
+Add the matching cron expression to `wrangler.toml`:
 
 ```toml
 [triggers]
 crons = ["0 9 * * *"]
 ```
 
-Test commands and cron triggers together in memory with `TestBot.run_scheduled()`:
+Run commands and Cron Triggers together in memory with `TestBot.run_scheduled()`:
 
 ```python
+from kaepora import TestBot
+
 runner = TestBot(bot)
 await runner.send_command("/subscribe Standup", chat_id=42)
 digest = await runner.run_scheduled("0 9 * * *")
@@ -244,7 +247,7 @@ assert "Standup" in digest.reply.text
 
 ## Test a bot locally with TestBot
 
-`TestBot` injects `MemoryTransport` and `MemoryStateStore` and sets `reraise=True` so handler failures raise directly in tests:
+Pass a `Bot` to `TestBot` to run updates in memory with `MemoryTransport`, `MemoryStateStore`, and `reraise=True`:
 
 ```python
 import unittest

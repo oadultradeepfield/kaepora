@@ -12,14 +12,14 @@ Named after Kaepora Gaebora from *Ocarina of Time*, `kaepora` runs Telegram bots
 
 ## Features
 
-`kaepora` handles webhook routing, access control, KV state, and local testing:
+`kaepora` handles webhook routing, scheduled triggers, access control, KV state, and local testing:
 
-- [x] Register `.command()`, `.callback()`, and `.message()` handlers at import time, and bind tokens, secrets, allowlists, and KV namespaces per request.
-- [x] Verify `X-Telegram-Bot-Api-Secret-Token` in constant time, enforce chat and user allowlists, and isolate handler errors so Telegram stops retrying failed webhooks.
+- [x] Register `.command()`, `.callback()`, `.message()`, and `.scheduled()` handlers at import time, and bind tokens, secrets, allowlists, and KV namespaces per request.
+- [x] Verify `X-Telegram-Bot-Api-Secret-Token` in constant time, enforce chat and user allowlists, and isolate update handler errors so Telegram stops retrying failed webhooks.
 - [x] Store per-chat or per-user JSON in Cloudflare KV with typed `StateKey` descriptors, named stores, and single-key `Session` steps.
-- [x] Run commands, button clicks, and state checks locally through `TestBot` with in-memory transport and storage.
-- [x] Send proactive messages and read KV state from Cloudflare Cron Trigger `scheduled()` handlers without manual transport setup.
-- [ ] Show typing indicators with `sendChatAction`, and parse typed fields for incoming photos, documents, and voice notes.
+- [x] Send proactive messages and read KV state from Cloudflare Cron Trigger `scheduled()` handlers.
+- [x] Run commands, button clicks, Cron Triggers, and state checks locally through `TestBot` with in-memory transport and storage.
+- [ ] Parse typed fields for incoming photos, documents, and voice notes.
 - [ ] Upload photos and documents over `multipart/form-data`, and download incoming Telegram files as bytes.
 - [ ] Wrap handlers with middleware for logging and rate limits.
 - [ ] Build reply keyboards with `ReplyKeyboardMarkup` and `ReplyKeyboardRemove`, and paginate multi-page inline keyboards.
@@ -114,7 +114,7 @@ id = "<your-kv-namespace-id>"
 
 ## Handling errors
 
-Unhandled handler exceptions route to `.on_error(handler)` or log when `reraise` is `False`. The webhook still returns HTTP `200` so Telegram does not retry failing updates. Direct API failures raise `TelegramAPIError` with `method`, `status_code`, `error_code`, and `description`:
+When an update handler raises an uncaught exception, `Bot` passes it to `.on_error(handler)`. If no error handler is registered and `reraise` is `False`, `Bot` logs the exception and returns HTTP `200` so Telegram stops retrying. Direct API failures raise `TelegramAPIError` with `method`, `status_code`, `error_code`, and `description`:
 
 ```python
 from kaepora import Context, TelegramAPIError
@@ -130,7 +130,7 @@ async def on_error(ctx: Context, err: Exception) -> None:
 
 ## Testing
 
-Use `TestBot` to test commands, inline callbacks, and state locally:
+Use `TestBot` to test commands, inline callbacks, Cron Triggers, and state locally:
 
 ```python
 import unittest
@@ -161,7 +161,7 @@ PYTHONPATH=src python3 -m unittest discover -s tests -v
 Read the reference and recipes in `docs/`:
 
 - [API reference](https://github.com/oadultradeepfield/kaepora/blob/main/docs/api.md) documents every public class, method, predicate, and exception.
-- [Examples](https://github.com/oadultradeepfield/kaepora/blob/main/docs/examples.md) covers webhook registration, multiple KV namespaces, multi-step sessions, background execution, Cron Triggers, and testing.
+- [Examples](https://github.com/oadultradeepfield/kaepora/blob/main/docs/examples.md) shows webhook setup, multiple KV namespaces, multi-step sessions, background execution, Cron Triggers, and testing.
 
 ## Requirements
 
