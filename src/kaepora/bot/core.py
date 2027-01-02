@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import functools
 import inspect
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Self, cast
+from typing import Any, Self, cast, overload
 
-from ..context import Context
+from ..context import Context, ScheduledContext
 from ..errors import ConfigurationError
-from ..models import Callback, Command, Message, ParseMode, Update
+from ..messenger import Messenger
+from ..models import Callback, Command, Message, ParseMode, ScheduledEvent, Update
 from ..routing import (
     CallbackPattern,
     Predicate,
@@ -16,7 +18,7 @@ from ..routing import (
     normalize_command_name,
     parse_command,
 )
-from ..state import StateStore
+from ..state import StateStore, StateStores
 from ..transport import TelegramAPI, Transport, WorkersFetchTransport
 from .guards import is_authorized, merge_ids
 from .setup import publish_commands, register_webhook
@@ -26,10 +28,16 @@ __all__ = ["Bot"]
 
 logger = logging.getLogger(__name__)
 
+_NO_HANDLER: Any = object()
+
 type ContextHandler = Callable[[Context], Awaitable[Any]]
 type CommandHandler = Callable[[Context, Command], Awaitable[Any]] | ContextHandler
 type CallbackHandler = Callable[[Context, Callback], Awaitable[Any]] | ContextHandler
 type MessageHandler = Callable[[Context, Message], Awaitable[Any]] | ContextHandler
+type ScheduledContextHandler = Callable[[ScheduledContext], Awaitable[Any]]
+type ScheduledHandler = (
+    Callable[[ScheduledContext, ScheduledEvent], Awaitable[Any]] | ScheduledContextHandler
+)
 type UnauthorizedHandler = ContextHandler
 type ErrorHandler = Callable[[Context, Exception], Awaitable[Any]]
 
@@ -52,6 +60,15 @@ class _CallbackRoute:
 class _MessageRoute:
     handler: Callable[[Context, Message], Awaitable[Any]]
     when: Predicate[Message] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _ScheduledRoute:
+    handler: Callable[[ScheduledContext, ScheduledEvent], Awaitable[Any]]
+    crons: frozenset[str] | None = None
+
+    def matches(self, cron: str) -> bool:
+        return self.crons is None or cron in self.crons
 
 
 class Bot:
@@ -77,6 +94,7 @@ class Bot:
         self._commands: dict[str, _CommandRoute] = {}
         self._callback_routes: list[_CallbackRoute] = []
         self._message_routes: list[_MessageRoute] = []
+        self._scheduled_routes: list[_ScheduledRoute] = []
         self._unauthorized_handler: UnauthorizedHandler | None = None
         self._error_handler: ErrorHandler | None = None
 
@@ -156,6 +174,49 @@ class Bot:
         self._message_routes.append(_MessageRoute(handler=_adapt_handler(handler), when=when))
         return self
 
+    @overload
+    def scheduled(self, handler: ScheduledHandler, /) -> Self: ...
+
+    @overload
+    def scheduled(
+        self,
+        cron: str | Iterable[str],
+        handler: ScheduledHandler,
+        /,
+    ) -> Self: ...
+
+    def scheduled(
+        self,
+        cron_or_handler: str | Iterable[str] | ScheduledHandler,
+        handler: Any = _NO_HANDLER,
+        /,
+    ) -> Self:
+        """Register a Cloudflare Cron Trigger handler.
+
+        Pass scheduled("0 9 * * *", handler) or scheduled(("...", "..."), handler) to match
+        specific wrangler.toml cron expressions. Pass scheduled(handler) to match every
+        trigger. Handlers accept (ctx, event) or (ctx). All matching handlers run in
+        registration order.
+        """
+        if handler is _NO_HANDLER:
+            if not callable(cron_or_handler):
+                raise ConfigurationError("scheduled() requires a handler callable.")
+
+            crons: frozenset[str] | None = None
+            target: Any = cron_or_handler
+        else:
+            if not callable(handler):
+                raise ConfigurationError("scheduled() requires a handler callable.")
+
+            crons = _normalize_crons(cron_or_handler)
+            target = handler
+
+        self._scheduled_routes.append(
+            _ScheduledRoute(handler=_adapt_handler(cast(ScheduledHandler, target)), crons=crons)
+        )
+
+        return self
+
     def on_unauthorized(self, handler: UnauthorizedHandler) -> Self:
         self._unauthorized_handler = handler
         return self
@@ -222,14 +283,19 @@ class Bot:
         return HTTP 200 and Telegram stops retrying.
         """
         update = Update.from_dict(raw_update)
-        api = TelegramAPI(token, transport or WorkersFetchTransport())
+        messenger = self._make_messenger(token, transport)
+
+        bound_stores = StateStores.bind(
+            state,
+            stores,
+            chat_id=update.chat_id,
+            user_id=update.user_id,
+        )
 
         ctx = Context(
             update=update,
-            api=api,
-            default_parse_mode=self._parse_mode,
-            state_store=state,
-            stores=stores,
+            messenger=messenger,
+            stores=bound_stores,
             env=env,
         )
 
@@ -265,6 +331,37 @@ class Bot:
             )
 
             return False
+
+    async def handle_scheduled(
+        self,
+        controller: Any = None,
+        *,
+        token: str,
+        transport: Transport | None = None,
+        state: StateStore | None = None,
+        stores: Mapping[str, StateStore] | None = None,
+        env: Any = None,
+    ) -> int:
+        """Dispatch a Cloudflare Cron Trigger to all matching scheduled handlers.
+
+        Accept a Cloudflare ScheduledController, a ScheduledEvent, or None. Return the
+        count of executed handlers and let unhandled exceptions propagate.
+        """
+        event = ScheduledEvent.from_controller(controller)
+
+        ctx = ScheduledContext(
+            event=event,
+            messenger=self._make_messenger(token, transport),
+            stores=StateStores.bind(state, stores),
+            env=env,
+        )
+
+        matching = [route for route in self._scheduled_routes if route.matches(event.cron)]
+
+        for route in matching:
+            await route.handler(ctx, event)
+
+        return len(matching)
 
     async def set_webhook(
         self,
@@ -341,10 +438,14 @@ class Bot:
 
         return command.mention == self._bot_username
 
+    def _make_messenger(self, token: str, transport: Transport | None) -> Messenger:
+        api = TelegramAPI(token, transport or WorkersFetchTransport())
+        return Messenger(api, default_parse_mode=self._parse_mode)
 
-def _adapt_handler[E](
-    handler: Callable[[Context, E], Awaitable[Any]] | ContextHandler,
-) -> Callable[[Context, E], Awaitable[Any]]:
+
+def _adapt_handler[C, E](
+    handler: Callable[[C, E], Awaitable[Any]] | Callable[[C], Awaitable[Any]],
+) -> Callable[[C, E], Awaitable[Any]]:
     params = inspect.signature(handler).parameters.values()
     has_varargs = any(p.kind is inspect.Parameter.VAR_POSITIONAL for p in params)
     positional = sum(
@@ -353,15 +454,41 @@ def _adapt_handler[E](
     )
 
     if not has_varargs and positional == 0:
-        raise ConfigurationError("Handler must accept at least one positional argument (ctx).")
+        raise ConfigurationError("Handler must accept at least one positional argument for ctx.")
 
     if has_varargs or positional >= 2:
-        return cast(Callable[[Context, E], Awaitable[Any]], handler)
+        return cast(Callable[[C, E], Awaitable[Any]], handler)
 
-    ctx_only = cast(ContextHandler, handler)
+    ctx_only = cast(Callable[[C], Awaitable[Any]], handler)
 
-    async def _wrapped(ctx: Context, event: E) -> Any:
+    @functools.wraps(ctx_only)
+    async def _wrapped(ctx: C, event: E) -> Any:
         del event
         return await ctx_only(ctx)
 
     return _wrapped
+
+
+def _normalize_crons(cron: object) -> frozenset[str]:
+    if isinstance(cron, (bytes, bytearray)) or not isinstance(cron, (str, Iterable)):
+        raise ConfigurationError(
+            "Scheduled cron filter must be a string or an iterable of strings."
+        )
+
+    raw_items: tuple[object, ...] = (cron,) if isinstance(cron, str) else tuple(cron)
+    if not raw_items:
+        raise ConfigurationError("Scheduled cron filter must not be empty.")
+
+    normalized: list[str] = []
+
+    for item in raw_items:
+        if not isinstance(item, str):
+            raise ConfigurationError("Scheduled cron expressions must be strings.")
+
+        cleaned = item.strip()
+        if not cleaned:
+            raise ConfigurationError("Scheduled cron expression must not be empty.")
+
+        normalized.append(cleaned)
+
+    return frozenset(normalized)

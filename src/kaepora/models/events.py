@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Self, overload
@@ -7,7 +8,7 @@ from typing import Any, Self, overload
 from .._fp import NOTHING, Option, Some, option
 from .entities import Chat, User
 
-__all__ = ["Callback", "Command", "Message", "Update"]
+__all__ = ["Callback", "Command", "Message", "ScheduledEvent", "Update"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +169,52 @@ class Update:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class ScheduledEvent:
+    cron: str
+    scheduled_time: int | None = None
+    controller: Any = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "cron", self.cron.strip())
+
+    @classmethod
+    def from_controller(cls, controller: Any) -> Self:
+        if isinstance(controller, cls):
+            return controller
+
+        if controller is None:
+            return cls(cron="")
+
+        cron = (
+            option(getattr(controller, "cron", None))
+            .map(lambda raw: str(raw).strip())
+            .unwrap_or("")
+        )
+
+        scheduled_time = (
+            _parse_scheduled_time(getattr(controller, "scheduledTime", None))
+            .or_else(lambda: _parse_scheduled_time(getattr(controller, "scheduled_time", None)))
+            .to_nullable()
+        )
+
+        return cls(
+            cron=cron,
+            scheduled_time=scheduled_time,
+            controller=controller,
+        )
+
+
 def _mapping(data: Mapping[str, Any], key: str) -> Option[Mapping[str, Any]]:
     value = data.get(key)
     return Some(value) if isinstance(value, Mapping) else NOTHING
+
+
+def _parse_scheduled_time(raw: Any) -> Option[int]:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return NOTHING
+
+    if not math.isfinite(raw):
+        return NOTHING
+
+    return Some(int(raw))

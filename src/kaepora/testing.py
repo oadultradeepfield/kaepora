@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Self
 
 from .bot import Bot
+from .models import ScheduledEvent
 from .state import MemoryStateStore, StateStore
 from .transport import MemoryTransport, RecordedCall
 
@@ -116,13 +117,36 @@ class TurnResult:
 
         return self.acks[-1]
 
+    @classmethod
+    def from_calls(cls, calls: Iterable[RecordedCall], *, handled: bool) -> Self:
+        turn_calls = tuple(calls)
+
+        return cls(
+            handled=handled,
+            calls=turn_calls,
+            replies=tuple(
+                SentMessage.from_payload(c.payload) for c in turn_calls if c.method == "sendMessage"
+            ),
+            edits=tuple(
+                SentMessage.from_payload(c.payload)
+                for c in turn_calls
+                if c.method == "editMessageText"
+            ),
+            acks=tuple(
+                CallbackAck.from_payload(c.payload)
+                for c in turn_calls
+                if c.method == "answerCallbackQuery"
+            ),
+        )
+
 
 class TestBot:
     """In-memory runner backed by MemoryTransport and MemoryStateStore.
 
-    Defaults to reraise=True so handler exceptions surface directly in tests unless you
-    pass reraise=False or register an on_error handler. Each send_* or click() call
-    returns a TurnResult containing only the Telegram API calls made during that turn.
+    Defaults to reraise=True so update handler exceptions surface directly in tests unless
+    you pass reraise=False or register an on_error handler. Each send_*, click(), or
+    run_scheduled() call returns a TurnResult with only the Telegram API calls from that
+    turn.
     """
 
     def __init__(
@@ -288,25 +312,49 @@ class TestBot:
             reraise=self.reraise,
         )
 
-        turn_calls = tuple(self.transport.calls[start_index:])
+        return TurnResult.from_calls(self.transport.calls[start_index:], handled=handled)
 
-        return TurnResult(
-            handled=handled,
-            calls=turn_calls,
-            replies=tuple(
-                SentMessage.from_payload(c.payload) for c in turn_calls if c.method == "sendMessage"
-            ),
-            edits=tuple(
-                SentMessage.from_payload(c.payload)
-                for c in turn_calls
-                if c.method == "editMessageText"
-            ),
-            acks=tuple(
-                CallbackAck.from_payload(c.payload)
-                for c in turn_calls
-                if c.method == "answerCallbackQuery"
-            ),
+    async def run_scheduled(
+        self,
+        cron: str | None = None,
+        *,
+        scheduled_time: int | None = None,
+        controller: Any = None,
+    ) -> TurnResult:
+        """Run matching scheduled handlers and return a TurnResult for this trigger.
+
+        Defaults cron to "* * * * *" when controller is omitted, or reads cron and
+        scheduled_time from controller unless explicitly overridden.
+        """
+        if controller is not None:
+            parsed = ScheduledEvent.from_controller(controller)
+
+            event = ScheduledEvent(
+                cron=cron if cron is not None else parsed.cron,
+                scheduled_time=(
+                    scheduled_time if scheduled_time is not None else parsed.scheduled_time
+                ),
+                controller=parsed.controller,
+            )
+        else:
+            event = ScheduledEvent(
+                cron="* * * * *" if cron is None else cron,
+                scheduled_time=scheduled_time,
+                controller=None,
+            )
+
+        start_index = len(self.transport.calls)
+
+        executed = await self.bot.handle_scheduled(
+            event,
+            token=self.token,
+            transport=self.transport,
+            state=self.state,
+            stores=self.stores,
+            env=self.env,
         )
+
+        return TurnResult.from_calls(self.transport.calls[start_index:], handled=executed > 0)
 
     def _next_update_id(self) -> int:
         current = self._update_seq

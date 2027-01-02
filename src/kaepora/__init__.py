@@ -1,5 +1,5 @@
 from .bot import Bot, WebhookResponse, parse_id_list
-from .context import Context
+from .context import Context, ScheduledContext
 from .errors import (
     CallbackDataError,
     ConfigurationError,
@@ -14,7 +14,8 @@ from .keyboard import (
     escape_html,
     normalize_reply_markup,
 )
-from .models import Callback, Chat, Command, Message, ParseMode, Update, User
+from .messenger import Messenger
+from .models import Callback, Chat, Command, Message, ParseMode, ScheduledEvent, Update, User
 from .routing import (
     CallbackPattern,
     all_of,
@@ -38,6 +39,7 @@ from .state import (
     StateKey,
     StateScope,
     StateStore,
+    StateStores,
 )
 from .testing import CallbackAck, SentMessage, TestBot, TurnResult
 from .transport import (
@@ -69,9 +71,12 @@ __all__ = [
     "MemoryStateStore",
     "MemoryTransport",
     "Message",
+    "Messenger",
     "ParseMode",
     "RecordedCall",
     "ResponseHandler",
+    "ScheduledContext",
+    "ScheduledEvent",
     "ScopedState",
     "SentMessage",
     "Session",
@@ -80,6 +85,7 @@ __all__ = [
     "StateKey",
     "StateScope",
     "StateStore",
+    "StateStores",
     "TelegramAPI",
     "TelegramAPIError",
     "TestBot",

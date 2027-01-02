@@ -16,8 +16,10 @@ from kaepora import (
     DefaultStateKey,
     KVStateStore,
     Message,
+    ScheduledContext,
     StateKey,
     StateScope,
+    TelegramAPIError,
     WorkersFetchTransport,
     all_of,
     at_step,
@@ -64,6 +66,16 @@ class _SimRequest:
 
     async def text(self) -> str:
         return self.body
+
+
+@dataclass
+class _SimScheduledController:
+    cron: str
+    scheduledTime: int
+    retried: bool = True
+
+    def noRetry(self) -> None:
+        self.retried = False
 
 
 @dataclass
@@ -404,6 +416,187 @@ class EndToEndWorkerScenarioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent_api_calls[9][1]["text"], "Completed #1. Remaining: 0")
         self.assertIn("kaepora:user:7:default_prio", env.PREFS_KV.entries)
         self.assertNotIn("kaepora:chat:42:__session__", env.BOT_KV.entries)
+
+    async def test_scheduled_worker_cron_over_kv_and_pyfetch(self) -> None:
+        subs_key = DefaultStateKey[list[dict[str, int]]](
+            "subscribers",
+            [],
+            scope=StateScope.GLOBAL,
+        )
+        last_run_key = StateKey[int]("last_run", scope=StateScope.GLOBAL)
+        tz_key = StateKey.with_default("tz", "UTC", scope=StateScope.USER)
+
+        async def on_sub(ctx: Context, cmd: Command) -> None:
+            del cmd
+            assert ctx.chat_id is not None and ctx.user_id is not None
+            subs = await ctx.state.get(subs_key)
+            await ctx.state.set(
+                subs_key,
+                [*subs, {"chat_id": ctx.chat_id, "user_id": ctx.user_id}],
+            )
+            await ctx.reply("Subscribed.")
+
+        async def on_tz(ctx: Context, cmd: Command) -> None:
+            tz = cmd.arg(0, "UTC")
+            await ctx.store("prefs").set(tz_key, tz)
+            await ctx.reply(f"Timezone: {escape_html(tz)}")
+
+        async def on_daily_digest(ctx: ScheduledContext) -> None:
+            subs = await ctx.state.get(subs_key)
+            active: list[dict[str, int]] = []
+
+            for entry in subs:
+                chat_id = entry["chat_id"]
+                tz = await ctx.store("prefs").for_user(entry["user_id"]).get(tz_key)
+
+                try:
+                    await ctx.messenger.send(
+                        chat_id,
+                        f"<b>Daily digest</b> ({escape_html(tz)})",
+                        buttons=[[("Open", "digest:open")]],
+                    )
+                except TelegramAPIError as err:
+                    if err.error_code == 403:
+                        continue
+                    raise
+
+                active.append(entry)
+
+            await ctx.state.set(subs_key, active)
+            if ctx.scheduled_time is not None:
+                await ctx.state.set(last_run_key, ctx.scheduled_time)
+
+        bot = (
+            Bot()
+            .command("/sub", on_sub)
+            .command("/tz", on_tz)
+            .scheduled("0 9 * * *", on_daily_digest)
+        )
+
+        env = _SimWorkerEnv(
+            TELEGRAM_BOT_TOKEN="bot-secret-token",
+            WEBHOOK_SECRET="wh-secret",
+            ALLOWED_CHAT_IDS="42,99",
+            BOT_KV=_SimKV(),
+            PREFS_KV=_SimKV(),
+        )
+
+        sent_api_calls: list[tuple[str, dict[str, Any]]] = []
+
+        async def fake_pyfetch(
+            url: str,
+            *,
+            method: str,
+            headers: dict[str, str],
+            body: str,
+        ) -> _FakePyfetchResponse:
+            del method, headers
+            api_method = url.rsplit("/", maxsplit=1)[-1]
+            payload = json.loads(body)
+            sent_api_calls.append((api_method, payload))
+
+            is_blocked_digest = (
+                api_method == "sendMessage"
+                and payload.get("chat_id") == 99
+                and "digest" in payload.get("text", "")
+            )
+
+            if is_blocked_digest:
+                return _FakePyfetchResponse(
+                    403,
+                    json.dumps(
+                        {
+                            "ok": False,
+                            "error_code": 403,
+                            "description": "Forbidden: bot was blocked by the user",
+                        }
+                    ),
+                )
+
+            return _FakePyfetchResponse(200, json.dumps({"ok": True, "result": True}))
+
+        pyodide_mod = _make_module("pyodide")
+        pyodide_http = _make_module("pyodide.http", pyfetch=fake_pyfetch)
+        workers_mod = _make_module("workers", Response=_FakeWorkerResponse)
+
+        async def post_webhook(uid: int, text: str, *, chat_id: int, user_id: int) -> None:
+            req = _SimRequest(
+                method="POST",
+                headers=_SimHeaders({"X-Telegram-Bot-Api-Secret-Token": env.WEBHOOK_SECRET}),
+                body=json.dumps(
+                    {
+                        "update_id": uid,
+                        "message": {
+                            "message_id": uid,
+                            "chat": {"id": chat_id, "type": "private"},
+                            "from": {"id": user_id, "first_name": "User"},
+                            "text": text,
+                        },
+                    }
+                ),
+            )
+
+            resp = await bot.handle_worker_request(
+                req,
+                token=env.TELEGRAM_BOT_TOKEN,
+                webhook_secret=env.WEBHOOK_SECRET,
+                allowed_chats=parse_id_list(env.ALLOWED_CHAT_IDS),
+                state=KVStateStore(env.BOT_KV),
+                stores={"prefs": KVStateStore(env.PREFS_KV, scope=StateScope.USER)},
+                env=env,
+            )
+
+            self.assertEqual(resp.status, 200)
+
+        with mock.patch.dict(
+            sys.modules,
+            {
+                "pyodide": pyodide_mod,
+                "pyodide.http": pyodide_http,
+                "workers": workers_mod,
+            },
+        ):
+            await post_webhook(1, "/sub", chat_id=42, user_id=7)
+            await post_webhook(2, "/tz Asia/Bangkok", chat_id=42, user_id=7)
+            await post_webhook(3, "/sub", chat_id=99, user_id=8)
+
+            sent_api_calls.clear()
+
+            unmatched = await bot.handle_scheduled(
+                _SimScheduledController(cron="0 0 * * 0", scheduledTime=1_700_000_000_000),
+                token=env.TELEGRAM_BOT_TOKEN,
+                state=KVStateStore(env.BOT_KV),
+                stores={"prefs": KVStateStore(env.PREFS_KV, scope=StateScope.USER)},
+                env=env,
+            )
+
+            self.assertEqual(unmatched, 0)
+            self.assertEqual(sent_api_calls, [])
+
+            ran = await bot.handle_scheduled(
+                _SimScheduledController(cron="0 9 * * *", scheduledTime=1_700_000_123_000),
+                token=env.TELEGRAM_BOT_TOKEN,
+                state=KVStateStore(env.BOT_KV),
+                stores={"prefs": KVStateStore(env.PREFS_KV, scope=StateScope.USER)},
+                env=env,
+            )
+
+            self.assertEqual(ran, 1)
+
+        self.assertEqual(len(sent_api_calls), 2)
+        self.assertEqual(sent_api_calls[0][0], "sendMessage")
+        self.assertEqual(sent_api_calls[0][1]["chat_id"], 42)
+        self.assertEqual(sent_api_calls[0][1]["text"], "<b>Daily digest</b> (Asia/Bangkok)")
+        self.assertEqual(sent_api_calls[0][1]["parse_mode"], "HTML")
+        self.assertEqual(sent_api_calls[1][1]["chat_id"], 99)
+        self.assertEqual(
+            json.loads(env.BOT_KV.entries["kaepora:global:subscribers"][0]),
+            [{"chat_id": 42, "user_id": 7}],
+        )
+        self.assertEqual(
+            json.loads(env.BOT_KV.entries["kaepora:global:last_run"][0]),
+            1_700_000_123_000,
+        )
 
 
 if __name__ == "__main__":
