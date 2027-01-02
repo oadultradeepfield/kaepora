@@ -1,5 +1,5 @@
 from .entities import Chat, ParseMode, User
-from .events import Callback, Command, Message, Update
+from .events import Callback, Command, Message, ScheduledEvent, Update
 
 __all__ = [
     "Callback",
@@ -7,6 +7,7 @@ __all__ = [
     "Command",
     "Message",
     "ParseMode",
+    "ScheduledEvent",
     "Update",
     "User",
 ]

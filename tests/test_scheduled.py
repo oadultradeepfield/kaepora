@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+import unittest
+from dataclasses import dataclass
+
+from kaepora import (
+    DefaultStateKey,
+    MemoryStateStore,
+    MemoryTransport,
+    ParseMode,
+    StateError,
+    StateKey,
+    StateScope,
+    TelegramAPI,
+)
+from kaepora.context import ScheduledContext
+from kaepora.messenger import Messenger
+from kaepora.models import ScheduledEvent
+from kaepora.state import StateStores
+
+
+@dataclass
+class _JsStyleController:
+    cron: str
+    scheduledTime: int
+
+
+@dataclass
+class _PyStyleController:
+    cron: str
+    scheduled_time: int
+
+
+class ScheduledContextTests(unittest.IsolatedAsyncioTestCase):
+    async def test_messenger_operations_and_parse_mode_overrides(self) -> None:
+        transport = MemoryTransport()
+        messenger = Messenger(
+            TelegramAPI("secret-tok", transport),
+            default_parse_mode=ParseMode.HTML,
+        )
+
+        self.assertNotIn("secret-tok", repr(messenger))
+
+        event = ScheduledEvent(cron="0 9 * * *", scheduled_time=1_700_000_000_000)
+
+        ctx = ScheduledContext(
+            event=event,
+            messenger=messenger,
+            env={"STAGE": "prod"},
+        )
+
+        self.assertIs(ctx.event, event)
+        self.assertIs(ctx.messenger, messenger)
+        self.assertEqual(ctx.cron, "0 9 * * *")
+        self.assertEqual(ctx.scheduled_time, 1_700_000_000_000)
+        self.assertEqual(ctx.env, {"STAGE": "prod"})
+
+        await ctx.messenger.send(
+            42,
+            "<b>Morning!</b>",
+            buttons=[[("Ack", "digest:ack")]],
+            disable_notification=True,
+            extra={"protect_content": True},
+        )
+
+        await ctx.messenger.send(42, "Plain text", parse_mode=None)
+        await ctx.messenger.edit(42, 77, "Updated", buttons=[[("Done", "digest:done")]])
+        self.assertTrue(await ctx.messenger.delete(42, 77))
+        self.assertTrue(await ctx.messenger.typing(42, action="upload_document"))
+        await ctx.messenger.call("pinChatMessage", {"chat_id": 42, "message_id": 77})
+
+        self.assertEqual(
+            [call.method for call in transport.calls],
+            [
+                "sendMessage",
+                "sendMessage",
+                "editMessageText",
+                "deleteMessage",
+                "sendChatAction",
+                "pinChatMessage",
+            ],
+        )
+
+        first = transport.calls[0].payload
+        self.assertEqual(first["chat_id"], 42)
+        self.assertEqual(first["parse_mode"], "HTML")
+        self.assertTrue(first["disable_notification"])
+        self.assertTrue(first["protect_content"])
+        self.assertIn("inline_keyboard", first["reply_markup"])
+
+        second = transport.calls[1].payload
+        self.assertNotIn("parse_mode", second)
+
+        edit_payload = transport.calls[2].payload
+        self.assertEqual(edit_payload["chat_id"], 42)
+        self.assertEqual(edit_payload["message_id"], 77)
+        self.assertEqual(edit_payload["parse_mode"], "HTML")
+
+        delete_payload = transport.calls[3].payload
+        self.assertEqual(delete_payload, {"chat_id": 42, "message_id": 77})
+
+        typing_payload = transport.calls[4].payload
+        self.assertEqual(typing_payload, {"chat_id": 42, "action": "upload_document"})
+
+        pin_payload = transport.calls[5].payload
+        self.assertEqual(pin_payload, {"chat_id": 42, "message_id": 77})
+
+    async def test_scheduled_event_from_controller_variants(self) -> None:
+        js_ctrl = _JsStyleController(cron=" 0 9 * * * ", scheduledTime=1_700_000_000_000)
+        js_event = ScheduledEvent.from_controller(js_ctrl)
+        self.assertEqual(js_event.cron, "0 9 * * *")
+        self.assertEqual(js_event.scheduled_time, 1_700_000_000_000)
+        self.assertIs(js_event.controller, js_ctrl)
+
+        py_ctrl = _PyStyleController(cron="*/5 * * * *", scheduled_time=1_700_000_123_000)
+        py_event = ScheduledEvent.from_controller(py_ctrl)
+        self.assertEqual(py_event.cron, "*/5 * * * *")
+        self.assertEqual(py_event.scheduled_time, 1_700_000_123_000)
+
+        none_event = ScheduledEvent.from_controller(None)
+        self.assertEqual(none_event.cron, "")
+        self.assertIsNone(none_event.scheduled_time)
+        self.assertIsNone(none_event.controller)
+
+    async def test_state_and_named_stores_with_rescoping(self) -> None:
+        transport = MemoryTransport()
+        messenger = Messenger(TelegramAPI("tok", transport))
+        primary = MemoryStateStore()
+        prefs = MemoryStateStore(prefix="prefs", scope=StateScope.USER)
+
+        subs_key = DefaultStateKey[list[int]]("subscribers", [], scope=StateScope.GLOBAL)
+        note_key = StateKey[str]("note")
+        tz_key = StateKey.with_default("tz", "UTC", scope=StateScope.USER)
+
+        ctx = ScheduledContext(
+            event=ScheduledEvent(cron="0 9 * * *"),
+            messenger=messenger,
+            stores=StateStores.bind(primary, {"prefs": prefs}),
+        )
+
+        await ctx.state.set(subs_key, [10, 20])
+        await ctx.state.for_chat(10).set(note_key, "Ship v0.4")
+        await ctx.store("prefs").for_user(7).set(tz_key, "Asia/Bangkok")
+
+        self.assertEqual(await ctx.state.get(subs_key), [10, 20])
+        self.assertEqual(await ctx.state.for_chat(10).get(note_key), "Ship v0.4")
+        self.assertIsNone(await ctx.state.for_chat(20).get(note_key))
+        self.assertEqual(await ctx.store("prefs").for_user(7).get(tz_key), "Asia/Bangkok")
+
+        with self.assertRaises(StateError):
+            ctx.store("missing")
+
+        bare_ctx = ScheduledContext(
+            event=ScheduledEvent(cron=""),
+            messenger=messenger,
+        )
+
+        with self.assertRaises(StateError):
+            _ = bare_ctx.state
+
+
+if __name__ == "__main__":
+    unittest.main()

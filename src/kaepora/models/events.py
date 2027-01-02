@@ -7,7 +7,7 @@ from typing import Any, Self, overload
 from .._fp import NOTHING, Option, Some, option
 from .entities import Chat, User
 
-__all__ = ["Callback", "Command", "Message", "Update"]
+__all__ = ["Callback", "Command", "Message", "ScheduledEvent", "Update"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,6 +165,39 @@ class Update:
             message=message,
             callback=callback,
             raw=dict(data),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduledEvent:
+    """Immutable metadata parsed from a Cloudflare Cron Trigger controller."""
+
+    cron: str
+    scheduled_time: int | None = None
+    controller: Any = field(default=None, repr=False)
+
+    @classmethod
+    def from_controller(cls, controller: Any) -> Self:
+        if controller is None:
+            return cls(cron="")
+
+        raw_cron = getattr(controller, "cron", "")
+        cron = "" if raw_cron is None else str(raw_cron).strip()
+
+        raw_time = getattr(controller, "scheduledTime", None)
+        if raw_time is None:
+            raw_time = getattr(controller, "scheduled_time", None)
+
+        scheduled_time = (
+            int(raw_time)
+            if isinstance(raw_time, (int, float)) and not isinstance(raw_time, bool)
+            else None
+        )
+
+        return cls(
+            cron=cron,
+            scheduled_time=scheduled_time,
+            controller=controller,
         )
 
 

@@ -3,6 +3,7 @@ from .kv import KVStateStore
 from .memory import MemoryStateStore
 from .scoped import ScopedState
 from .session import Session, SessionState
+from .stores import StateStores
 
 __all__ = [
     "DefaultStateKey",
@@ -14,4 +15,5 @@ __all__ = [
     "StateKey",
     "StateScope",
     "StateStore",
+    "StateStores",
 ]

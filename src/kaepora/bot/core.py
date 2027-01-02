@@ -8,6 +8,7 @@ from typing import Any, Self, cast
 
 from ..context import Context
 from ..errors import ConfigurationError
+from ..messenger import Messenger
 from ..models import Callback, Command, Message, ParseMode, Update
 from ..routing import (
     CallbackPattern,
@@ -16,7 +17,7 @@ from ..routing import (
     normalize_command_name,
     parse_command,
 )
-from ..state import StateStore
+from ..state import StateStore, StateStores
 from ..transport import TelegramAPI, Transport, WorkersFetchTransport
 from .guards import is_authorized, merge_ids
 from .setup import publish_commands, register_webhook
@@ -223,13 +224,19 @@ class Bot:
         """
         update = Update.from_dict(raw_update)
         api = TelegramAPI(token, transport or WorkersFetchTransport())
+        messenger = Messenger(api=api, default_parse_mode=self._parse_mode)
+
+        bound_stores = StateStores.bind(
+            state,
+            stores,
+            chat_id=update.chat_id,
+            user_id=update.user_id,
+        )
 
         ctx = Context(
             update=update,
-            api=api,
-            default_parse_mode=self._parse_mode,
-            state_store=state,
-            stores=stores,
+            messenger=messenger,
+            stores=bound_stores,
             env=env,
         )
 
