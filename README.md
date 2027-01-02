@@ -12,12 +12,17 @@ Named after Kaepora Gaebora from *Ocarina of Time*, `kaepora` runs Telegram bots
 
 ## Features
 
-`kaepora` handles webhook routing, access control, KV state, and local testing:
+`kaepora` handles webhook routing, access control, KV state, and local testing. Unchecked items are planned in order:
 
-- Register `.command()`, `.callback()`, and `.message()` handlers at import time, and bind tokens, secrets, allowlists, and KV namespaces per request.
-- Verify `X-Telegram-Bot-Api-Secret-Token` in constant time, enforce chat and user allowlists, and isolate handler errors so Telegram stops retrying failed webhooks.
-- Store per-chat or per-user JSON in Cloudflare KV with typed `StateKey` descriptors, named stores, and single-key `Session` steps.
-- Run commands, button clicks, and state checks locally through `TestBot` with in-memory transport and storage.
+- [x] Register `.command()`, `.callback()`, and `.message()` handlers at import time, and bind tokens, secrets, allowlists, and KV namespaces per request.
+- [x] Verify `X-Telegram-Bot-Api-Secret-Token` in constant time, enforce chat and user allowlists, and isolate handler errors so Telegram stops retrying failed webhooks.
+- [x] Store per-chat or per-user JSON in Cloudflare KV with typed `StateKey` descriptors, named stores, and single-key `Session` steps.
+- [x] Run commands, button clicks, and state checks locally through `TestBot` with in-memory transport and storage.
+- [ ] Send proactive messages and read KV state from Cloudflare Cron Trigger `scheduled()` handlers without manual transport setup.
+- [ ] Show typing indicators with `sendChatAction`, and parse typed fields for incoming photos, documents, and voice notes.
+- [ ] Upload photos and documents over `multipart/form-data`, and download incoming Telegram files as bytes.
+- [ ] Wrap handlers with middleware for logging and rate limits.
+- [ ] Build reply keyboards with `ReplyKeyboardMarkup` and `ReplyKeyboardRemove`, and paginate multi-page inline keyboards.
 
 ## Installation
 
