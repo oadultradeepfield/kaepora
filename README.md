@@ -12,7 +12,7 @@ Named after Kaepora Gaebora from *Ocarina of Time*, `kaepora` runs Telegram bots
 
 ## Features
 
-`kaepora` handles webhook routing, access control, KV state, and local testing. Unchecked items are planned in order:
+`kaepora` handles webhook routing, access control, KV state, and local testing:
 
 - [x] Register `.command()`, `.callback()`, and `.message()` handlers at import time, and bind tokens, secrets, allowlists, and KV namespaces per request.
 - [x] Verify `X-Telegram-Bot-Api-Secret-Token` in constant time, enforce chat and user allowlists, and isolate handler errors so Telegram stops retrying failed webhooks.
