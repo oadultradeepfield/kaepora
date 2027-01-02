@@ -13,6 +13,7 @@ from kaepora import (
     MemoryStateStore,
     MemoryTransport,
     Message,
+    ScopedState,
     StateError,
     StateKey,
     StateScope,
@@ -173,6 +174,47 @@ class StateAndSessionTests(unittest.IsolatedAsyncioTestCase):
                 transport=transport,
                 reraise=True,
             )
+
+    async def test_scoped_state_rescoping_helpers(self) -> None:
+        store = MemoryStateStore()
+        unbound = ScopedState(store)
+
+        global_key = DefaultStateKey[list[int]]("subscribers", [], scope=StateScope.GLOBAL)
+        chat_key = StateKey.with_default("title", "default", scope=StateScope.CHAT)
+        user_key = StateKey.with_default("tz", "UTC", scope=StateScope.USER)
+        chat_user_key = StateKey.with_default("role", "member", scope=StateScope.CHAT_USER)
+
+        await unbound.set(global_key, [100, 200])
+        self.assertEqual(await unbound.get(global_key), [100, 200])
+
+        with self.assertRaises(StateError):
+            await unbound.get(chat_key)
+
+        with self.assertRaises(StateError):
+            await unbound.get(user_key)
+
+        await unbound.for_chat(100).set(chat_key, "Alpha")
+        await unbound.for_chat(200).set(chat_key, "Beta")
+        self.assertEqual(await unbound.for_chat(100).get(chat_key), "Alpha")
+        self.assertEqual(await unbound.for_chat(200).get(chat_key), "Beta")
+
+        await unbound.for_user(7).set(user_key, "Asia/Bangkok")
+        self.assertEqual(await unbound.for_user(7).get(user_key), "Asia/Bangkok")
+
+        chained = unbound.for_chat(100).for_user(7)
+        await chained.set(chat_user_key, "admin")
+        self.assertEqual(await unbound.for_user(7).for_chat(100).get(chat_user_key), "admin")
+        self.assertEqual(
+            await unbound.scoped(chat_id=100, user_id=7).get(chat_user_key),
+            "admin",
+        )
+
+        # scoped() creates a fresh binding instead of carrying over previous IDs.
+        reset_view = chained.scoped(chat_id=100)
+        self.assertEqual(await reset_view.get(chat_key), "Alpha")
+
+        with self.assertRaises(StateError):
+            await reset_view.get(user_key)
 
 
 if __name__ == "__main__":
